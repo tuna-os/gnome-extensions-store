@@ -247,6 +247,7 @@ class MainWindow(Adw.ApplicationWindow):
         shown_any = False
 
         for cat in self.store.catalogs:
+            sectioned = set()
             for sec in cat.sections:
                 items = [by_uuid[u] for u in sec.uuids if u in by_uuid]
                 if not items:
@@ -256,7 +257,9 @@ class MainWindow(Adw.ApplicationWindow):
                     box.append(self._banner_carousel(items))
                 else:
                     box.append(self._section(sec.title, items, sec.subtitle))
-            listed = self.store.own_listings(cat)
+                sectioned.update(l.uuid for l in items)
+            # Only what no section above already shows.
+            listed = [l for l in self.store.own_listings(cat) if l.uuid not in sectioned]
             if listed:
                 shown_any = True
                 box.append(self._section(f"Beyond extensions.gnome.org: {cat.name}", listed,
