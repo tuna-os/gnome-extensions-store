@@ -13,6 +13,7 @@
     "--talk-name=org.gnome.Shell.Extensions",
     "--talk-name=org.tuna.Shell.Extensions",
     "--filesystem=xdg-data/tuna/extensions:create",
+    "--filesystem=host-os:ro",
     "--filesystem=xdg-data/gnome-shell/extensions:create",
     "--filesystem=~/ExtensionPorts:create",
     "--filesystem=xdg-data/gnome-shell/extension-updates:create",

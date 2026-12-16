@@ -60,6 +60,7 @@ class Installed:
     loaded: bool = True  # False: files are on disk but the shell hasn't read them yet
     capabilities: list[tuple[str, str]] = field(default_factory=list)  # Tuna: (name, what it allows)
     platform: str = "gnome"
+    revoked: list = field(default_factory=list)  # Tuna capabilities taken back
 
     @property
     def is_system(self) -> bool:

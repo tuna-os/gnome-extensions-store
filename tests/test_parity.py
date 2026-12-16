@@ -47,3 +47,23 @@ class Porting(unittest.TestCase):
             self.assertIn("claude 'Read TASK.md", porting.command(["claude"], Path("/a b")))
             with self.assertRaises(ValueError):
                 porting.prepare("../x", "x", tmp, 51)
+
+
+class TunaSettingsRules(unittest.TestCase):
+    def test_widgets_follow_type_and_range(self):
+        try:
+            from extstore import tuna_settings as ts
+        except ImportError:
+            self.skipTest("needs PyGObject")
+
+        def c(vtype, kind="type", allowed=None, **kw):
+            got = ts.control_for(vtype, kind, allowed, ts.Row("s", "k", "t", **kw))
+            return got and got.kind
+
+        self.assertEqual(c("b"), "switch")
+        self.assertEqual(c("s"), "entry")
+        self.assertEqual(c("s", "enum", ["a", "b"]), "combo")
+        self.assertEqual(c("i", "range", (0, 5)), "spin")
+        self.assertEqual(c("i", choices=[("0", "Zero")]), "combo")
+        self.assertEqual(c("as"), "string-list")
+        self.assertIsNone(c("a{ss}"))

@@ -7,13 +7,14 @@ import urllib.parse
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
-from .. import desktop, installer, links, net
+from .. import desktop, installer, links, net, tuna_settings
 from ..model import Listing, Trust
 from ..shellbridge import ShellBridge
 from ..tunabridge import TunaBridge
 from ..sources import ego, gitsource
 from ..store import Store, UpdateInfo
 from . import dialogs
+from . import tuna_settings as settings_ui
 from .details import DetailsPage, listing_for_installed
 from .widgets import BannerTile, ExtensionTile, flowbox, loading_page, status_page
 
@@ -414,6 +415,10 @@ class MainWindow(Adw.ApplicationWindow):
             lab.add_css_class("warning-box")
             top.add(lab)
         page.add(top)
+        if self.tuna:
+            builtins = self._builtins_group()
+            if builtins:
+                page.add(builtins)
         origins = installer.load_origins()
         user = [i for i in self.installed.values() if not i.is_system]
         system = [i for i in self.installed.values() if i.is_system]
@@ -704,7 +709,38 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast(str(e), 8)
         self._queue_refresh()
 
+    def _builtins_group(self):
+        schemas = tuna_settings.Schemas()
+        items = tuna_settings.available_builtins(schemas)
+        if not items:
+            return None
+        g = Adw.PreferencesGroup(title="Built-in Features",
+                                 description="Part of Tuna Desktop, in place of the GNOME Shell extensions they replace.")
+        for b, s, has_page in items:
+            row = Adw.ActionRow(title=b.title, subtitle=GLib.markup_escape_text(b.description))
+            if has_page:
+                gear = Gtk.Button(icon_name="emblem-system-symbolic", valign=Gtk.Align.CENTER,
+                                  tooltip_text=f"{b.title} Settings")
+                gear.add_css_class("flat")
+                gear.connect("clicked", lambda _w, b=b, s=s: self.nav.push(settings_ui.page_for(
+                    b.title, tuna_settings.resolve(tuna_settings.Schemas(), b.rows),
+                    s if b.audio_devices else None)))
+                row.add_suffix(gear)
+                row.set_activatable_widget(gear)
+            if b.toggle:
+                sw = Gtk.Switch(valign=Gtk.Align.CENTER)
+                sw.update_property([Gtk.AccessibleProperty.LABEL], [f"Turn on {b.title}"])
+                s.bind(b.toggle, sw, "active", Gio.SettingsBindFlags.DEFAULT)
+                row.add_suffix(sw)
+                row.set_activatable_widget(sw)
+            g.add(row)
+        return g
+
     def open_prefs(self, uuid):
+        if self.tuna:
+            name = self.installed[uuid].name if uuid in self.installed else uuid
+            self.nav.push(settings_ui.page_for(name, self.shell.settings_rows(uuid)))
+            return
         try:
             self.shell.open_prefs(uuid)
         except GLib.Error as e:

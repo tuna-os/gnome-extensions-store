@@ -46,11 +46,15 @@ class RemoteIcon(Gtk.Stack):
     def __init__(self, url: str = "", size: int = 48):
         super().__init__()
         self.set_size_request(size, size)
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_valign(Gtk.Align.CENTER)
         self.fallback = Gtk.Image(icon_name="application-x-addon-symbolic", pixel_size=size // 2)
         self.fallback.add_css_class("extension-icon-fallback")
         frame = Gtk.Frame(child=self.fallback)
         frame.add_css_class("extension-icon-frame")
-        self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
+        # Gtk.Image, not Picture: a Picture asks for the file's own width and
+        # would make loaded icons wider than the fallback.
+        self.picture = Gtk.Image(pixel_size=size)
         self.add_named(frame, "fallback")
         self.add_named(self.picture, "picture")
         self.set_visible_child_name("fallback")
@@ -63,7 +67,7 @@ class RemoteIcon(Gtk.Stack):
 
         def got(tex):
             if tex is not None:
-                self.picture.set_paintable(tex)
+                self.picture.set_from_paintable(tex)
                 self.set_visible_child_name("picture")
 
         load_texture(url, got)

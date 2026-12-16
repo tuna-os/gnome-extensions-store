@@ -30,6 +30,7 @@ OTHER = "already-on@extstore.example"  # enabled before the app ran
 NAME = "Hello Panel"
 ACTIVE, INACTIVE = 1, 2
 WORK = Path(os.environ["E2E_DIR"])
+PREFS_MARK = WORK / "prefs-opened"  # written by the sample's prefs.js in the shell's session
 
 
 def pump(seconds: float):
@@ -87,6 +88,11 @@ def make_zip(shell_major: str) -> Path:
                 meta = json.loads(f.read_text())
                 meta["shell-version"] = [shell_major]
                 zf.writestr("metadata.json", json.dumps(meta))
+            elif f.name == "prefs.js":
+                code = f.read_text().replace("fillPreferencesWindow(window) {", "fillPreferencesWindow(window) {\n"
+                    f"        GLib.file_set_contents('{PREFS_MARK}', 'opened');", 1)
+                assert "file_set_contents" in code, "the sample's prefs.js changed"
+                zf.writestr("prefs.js", "import GLib from 'gi://GLib';\n" + code)
             elif f.is_file():
                 zf.write(f, f.relative_to(src))
     return out
@@ -121,6 +127,13 @@ def verify(win):
     switch_for(win).set_active(True)
     wait("switching it on starts it again", lambda: info(win).get("state") == ACTIVE)
     assert not win.shell.errors(UUID), win.shell.errors(UUID)
+    # The Settings button has to open the extension's own preferences.
+    row_button = lambda: next((c for w in walk(win) if isinstance(w, Adw.ActionRow) and w.get_title() == NAME
+                               for c in walk(w) if isinstance(c, Gtk.Button)
+                               and c.get_tooltip_text() == "Settings"), None)
+    wait("the extension's row has a Settings button", lambda: row_button() is not None)
+    row_button().emit("clicked")
+    wait("its preferences window opened", lambda: PREFS_MARK.exists(), 30)
     pump(2)
     screenshot(win, "installed.png")
     target = int(win.shell.shell_version.split(".")[0]) + 1

@@ -67,6 +67,10 @@ class DetailsPage(Adw.NavigationPage):
             box.append(st)
 
         tuna = l.platform == "tuna"
+        if inst and inst.platform == "tuna" and inst.error and hasattr(self.win.shell, "restart"):
+            b = Gtk.Button(label="Restart Extension", halign=Gtk.Align.START)
+            b.connect("clicked", lambda *_: self.win.shell.restart(l.uuid))
+            box.append(b)
         if l.trust == Trust.UNREVIEWED:
             w = Gtk.Label(xalign=0, wrap=True, label=(
                 "Nobody has reviewed this extension's code. It runs as a program with the same access to "
@@ -105,7 +109,13 @@ class DetailsPage(Adw.NavigationPage):
                 "windows, keyboard, clipboard or screen through the shell." if caps else
                 "It asks for no capabilities, so it can't add anything to the shell."))
             for name, what in caps:
-                g.add(Adw.ActionRow(title=what or name, subtitle=name))
+                if inst and inst.platform == "tuna" and hasattr(self.win.shell, "set_revoked"):
+                    row = Adw.SwitchRow(title=what or name, subtitle=name, active=name not in inst.revoked)
+                    row.connect("notify::active", lambda r, _p, c=name: self.win.shell.set_revoked(
+                        l.uuid, c, not r.get_active()))
+                else:
+                    row = Adw.ActionRow(title=what or name, subtitle=name)
+                g.add(row)
             box.append(g)
 
         # --- facts ----------------------------------------------------

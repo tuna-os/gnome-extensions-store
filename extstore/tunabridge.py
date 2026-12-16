@@ -17,7 +17,7 @@ import json
 
 from gi.repository import Gio, GLib, GObject
 
-from . import installer, tuna
+from . import installer, tuna, tuna_settings
 from .shellbridge import (STATE_ACTIVE, STATE_ERROR, STATE_INACTIVE, STATE_INITIALIZED, TYPE_PER_USER,
                           TYPE_SYSTEM, Installed)
 
@@ -74,6 +74,7 @@ class TunaBridge(GObject.Object):
         enabled = set(self._enabled_list())
         origins = installer.load_origins()
         out: dict[str, Installed] = {}
+        schemas = self.schemas = tuna_settings.Schemas()
         # What's on disk, plus what the shell reports: inside Flatpak the host's
         # system manifests aren't readable, but the shell lists them.
         on_disk = {m.id: (m, origin, path) for m, origin, path in tuna.scan_installed()}
@@ -93,8 +94,10 @@ class TunaBridge(GObject.Object):
                 platform="tuna", error=str(e.get("error") or ""), path=str(path),
                 version=str(origins.get(ext_id, {}).get("version", "")),
                 url=(man.url if man else e.get("url")) or "", loaded=self.proxy is None or ext_id in live,
-                capabilities=[(c.get("name", ""), c.get("description", "")) for c in caps
-                              if not c.get("revoked")],
+                capabilities=[(c.get("name", ""), c.get("description", "")) for c in caps],
+                revoked=[c.get("name", "") for c in caps if c.get("revoked")],
+                has_prefs=bool(tuna_settings.resolve(schemas, tuna_settings.extension_rows(
+                    schemas, ext_id, man.settings if man else None))),
             )
         return sorted(out.values(), key=lambda i: i.name.lower())
 
@@ -139,8 +142,24 @@ class TunaBridge(GObject.Object):
     def install_from_ego(self, uuid: str, callback) -> None:
         callback(None, RuntimeError("extensions.gnome.org extensions are for GNOME Shell, not Tuna Desktop."))
 
-    def open_prefs(self, uuid: str, parent_handle: str = "") -> None:
-        raise GLib.Error("Tuna extensions have no settings window of their own.")
+    def settings_rows(self, uuid: str):
+        schemas = tuna_settings.Schemas()
+        man = next((m for m, _, _ in tuna.scan_installed() if m.id == uuid), None)
+        return tuna_settings.resolve(schemas, tuna_settings.extension_rows(
+            schemas, uuid, man.settings if man else None))
+
+    def set_revoked(self, uuid: str, capability: str, revoked: bool) -> None:
+        s = tuna_settings.Schemas().settings("org.tuna.shell.extensions")
+        if s is None or not s.props.settings_schema.has_key("revoked-capabilities"):
+            raise RuntimeError("Couldn't reach Tuna's settings.")
+        taken = dict(s.get_value("revoked-capabilities").unpack())
+        caps = [c for c in taken.get(uuid, []) if c != capability] + ([capability] if revoked else [])
+        if caps:
+            taken[uuid] = caps
+        else:
+            taken.pop(uuid, None)
+        s.set_value("revoked-capabilities", GLib.Variant("a{sas}", taken))
+        self.emit("changed", uuid)
 
     def check_for_updates(self) -> None:
         pass

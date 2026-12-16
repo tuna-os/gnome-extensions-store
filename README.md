@@ -211,3 +211,11 @@ GNOME Shell inside an unprivileged, offline container (Podman or Docker). Run th
 command it shows with your coding agent (Claude Code, Codex, Copilot CLI,
 Antigravity, OMP, Pi), or open the folder in Claude Desktop or Antigravity and
 paste the prompt. The store never runs the agent itself.
+
+## Settings on Tuna Desktop
+
+On Tuna, **Installed** also holds what Tuna's own Extensions window changes:
+the built-in features (Dock, Blur, Caffeine and the rest), each extension's
+settings page, and on an extension's page its permissions and a restart button.
+The Flatpak reads the system's `/usr` (read-only) to find the manifests and
+schemas.

@@ -76,6 +76,7 @@ class Manifest:
     url: str = ""
     capabilities: list[str] = field(default_factory=list)
     gnome_uuid: list[str] = field(default_factory=list)
+    settings: dict | None = None
 
     def as_metadata(self) -> dict:
         return {"uuid": self.id, "name": self.name, "description": self.description,
@@ -122,7 +123,7 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
             raise InstallError(f"exec must point inside the extension's own folder ({ext_id}/...), not {exe!r}.")
     return Manifest(id=ext_id, name=d["name"].strip(), exec=exe, description=str(d.get("description", "")),
                     license=str(d.get("license", "")), url=str(d.get("url", "")),
-                    capabilities=list(caps), gnome_uuid=list(gu))
+                    capabilities=list(caps), gnome_uuid=list(gu), settings=st)
 
 
 def looks_like_package(path: str | Path) -> bool:
