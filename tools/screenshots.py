@@ -58,7 +58,7 @@ TUNA_DETAILS_ID = "org.tuna.extensions.Tailscale"
 TUNA_NAMES = ["01-explore", "02-details", "05-installed"]
 
 NAMES = ["01-explore", "02-details", "03-details-unreviewed", "04-confirm-unreviewed",
-         "05-installed", "06-search", "08-link-review", "09-submit"]
+         "05-installed", "06-search", "07-all", "08-link-review", "09-submit"]
 
 
 def reexec_in_session() -> None:
@@ -373,6 +373,24 @@ class Shooter:
         self.wait_for(lambda: self.win.explore.get_visible_child_name() == "search", "search")
         self.settle(quiet=2.5)
         self.shot(name, scheme)
+        self._home()
+
+    def s_07(self, name, scheme):
+        """Explore scrolled down to the list of every extensions.gnome.org
+        extension."""
+        self._home()
+        from gi.repository import Graphene
+        win = self.win
+        if win.all_section is None:
+            raise RuntimeError("the list of all extensions.gnome.org extensions isn't there")
+        content = win.explore_content.get_child().get_child()
+        ok, pt = win.all_section.compute_point(content, Graphene.Point())
+        if not ok:
+            raise RuntimeError("couldn't find the list of all extensions")
+        win.explore_content.get_vadjustment().set_value(max(pt.y - 12, 0))
+        self.settle()
+        self.shot(name, scheme)
+        win.explore_content.get_vadjustment().set_value(0)
         self._home()
 
     def s_08(self, name, scheme):

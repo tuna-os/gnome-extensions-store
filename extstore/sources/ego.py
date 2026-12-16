@@ -134,6 +134,15 @@ def query(search: str = "", *, sort: str = "popularity", page: int = 1,
     return items, int(data.get("numpages", 1) or 1)
 
 
+def browse(search: str = "", *, sort: str = "popularity", page: int = 1,
+           shell_version: str | None = None, per_page: int = 48) -> tuple[list[Listing], int, int]:
+    """One page of every match, for paging through all of them: the
+    listings, how many pages there are and how many extensions match."""
+    data = query_raw(search, sort=sort, page=page, shell_version=shell_version, per_page=per_page)
+    items = [listing_from_json(e) for e in data.get("extensions", []) if e.get("uuid")]
+    return items, int(data.get("numpages", 1) or 1), int(data.get("total", len(items)) or 0)
+
+
 def info(uuid: str, shell_version: str | None = None) -> Listing | None:
     params = {"uuid": uuid}
     if shell_version:

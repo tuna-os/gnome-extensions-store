@@ -30,6 +30,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.updates: list[UpdateInfo] = []
         self._search_id = 0
         self.search_sort = "popularity"
+        # The full extensions.gnome.org list shows every extension unless the
+        # person narrows it to ones with a release for their GNOME.
+        self.all_versions = True
+        self.all_section: Gtk.Widget | None = None
         self._refresh_pending = False
 
         self.toasts = Adw.ToastOverlay()
@@ -175,14 +179,14 @@ class MainWindow(Adw.ApplicationWindow):
                 # (extensions.gnome.org's sorts are popularity, downloads,
                 # created, name and relevance; "recent" now answers 404.)
                 try:
-                    popular, _ = self.store.search_ego("", sort="popularity")
+                    popular = self.store.browse_ego("", 1, "popularity", self.all_versions)
                 except net.NetError as e:
                     errs.append(str(e))
                 try:
                     recent, _ = self.store.search_ego("", sort="created")
                 except net.NetError as e:
                     errs.append(str(e))
-            return popular, recent, "; ".join(errs) or None
+            return popular or ([], 0, 0), recent, "; ".join(errs) or None
 
         net.run_async(work, self._loaded)
         self.check_updates()
@@ -228,7 +232,8 @@ class MainWindow(Adw.ApplicationWindow):
     # --- Explore ----------------------------------------------------------
 
     def _loaded(self, res, err):
-        popular, recent, ego_err = res if res else ([], [], str(err))
+        everything, recent, ego_err = res if res else (([], 0, 0), [], str(err))
+        popular = everything[0]
         problems = list(self.store.catalog_errors)
         if ego_err:
             problems.append(f"extensions.gnome.org: {ego_err}")
@@ -264,11 +269,12 @@ class MainWindow(Adw.ApplicationWindow):
                 shown_any = True
                 box.append(self._section(f"Beyond extensions.gnome.org: {cat.name}", listed,
                                          "Extensions this catalog lists itself, with pinned downloads"))
+        if recent:
+            shown_any = True
+            box.append(self._section("New on extensions.gnome.org", recent[:12]))
         if popular:
             shown_any = True
-            box.append(self._section("Popular on extensions.gnome.org", popular[:12]))
-        if recent:
-            box.append(self._section("New on extensions.gnome.org", recent[:12]))
+            box.append(self._all_section(*everything))
 
         if not shown_any:
             btn = Gtk.Button(label="Install from a Link…" if not self.tuna else "Install from a Package…",
@@ -308,6 +314,101 @@ class MainWindow(Adw.ApplicationWindow):
         for l in items:
             fb.append(self._tile(l))
         box.append(fb)
+        return box
+
+    def _all_section(self, first, numpages, total) -> Gtk.Widget:
+        """Every extension on extensions.gnome.org, most popular first, a page
+        at a time."""
+        holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        sub = "Most popular first."
+        toggle = None
+        if self.store.shell_version:
+            major = str(self.store.shell_version).split(".")[0]
+            toggle = Gtk.Switch(active=not self.all_versions, valign=Gtk.Align.CENTER)
+            toggle.update_property([Gtk.AccessibleProperty.LABEL], [f"Only extensions for GNOME {major}"])
+
+            def flipped(sw, _p):
+                self.all_versions = not sw.get_active()
+                sw.set_sensitive(False)
+
+                def done(res, err):
+                    sw.set_sensitive(True)
+                    if err or not res:
+                        self.toast(f"Couldn't load extensions.gnome.org: {err}")
+                        return
+                    parent = holder.get_parent()
+                    if parent is not None:
+                        parent.insert_child_after(self._all_section(*res), holder)
+                        parent.remove(holder)
+
+                net.run_async(self.store.browse_ego, done, "", 1, "popularity", self.all_versions)
+
+            toggle.connect("notify::active", flipped)
+            row = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+            row.append(Gtk.Label(label=f"Only for GNOME {major}"))
+            row.append(toggle)
+            toggle = row
+        self.all_section = holder
+        holder.append(self._paged_section(f"All {total:,} on extensions.gnome.org" if total
+                                          else "All of extensions.gnome.org",
+                                          "", "popularity", first, numpages, total, sub, toggle))
+        return holder
+
+    def _paged_section(self, title, text, sort, first, numpages, total, subtitle="",
+                       suffix=None) -> Gtk.Widget:
+        """A section that pages through every extensions.gnome.org match with
+        a Show More button."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        head = Gtk.Box(spacing=12)
+        t = Gtk.Label(label=title, xalign=0, hexpand=True)
+        t.add_css_class("title-3")
+        t.add_css_class("section-title")
+        head.append(t)
+        if suffix is not None:
+            head.append(suffix)
+        box.append(head)
+        count = Gtk.Label(xalign=0)
+        count.add_css_class("dim-label")
+        box.append(count)
+        fb = flowbox()
+        box.append(fb)
+        more = Gtk.Button(label="Show More", halign=Gtk.Align.CENTER, margin_top=6)
+        more.add_css_class("pill")
+        box.append(more)
+        shown: set[str] = set()
+        state = {"page": 1, "pages": numpages}
+
+        def add(items):
+            for l in items:
+                if l.uuid not in shown:
+                    shown.add(l.uuid)
+                    fb.append(self._tile(l))
+            parts = [subtitle] if subtitle else []
+            if total:
+                parts.append(f"Showing {len(shown):,} of {total:,}.")
+            count.set_label(" ".join(parts))
+            count.set_visible(bool(parts))
+            more.set_visible(state["page"] < state["pages"])
+
+        def clicked(b):
+            b.set_sensitive(False)
+            b.set_label("Loading…")
+            nxt = state["page"] + 1
+
+            def done(res, err):
+                b.set_sensitive(True)
+                b.set_label("Show More")
+                if err or not res:
+                    self.toast(f"Couldn't load more from extensions.gnome.org: {err}")
+                    return
+                items, pages, _total = res
+                state["page"], state["pages"] = nxt, pages
+                add(items)
+
+            net.run_async(self.store.browse_ego, done, text, nxt, sort, self.all_versions)
+
+        more.connect("clicked", clicked)
+        add(first)
         return box
 
     def _banner_carousel(self, items) -> Gtk.Widget:
@@ -355,15 +456,24 @@ class MainWindow(Adw.ApplicationWindow):
         local = self.store.search_catalogs(text)
         self._render_search(text, local, None, loading=self.store.ego_enabled)
         if self.store.ego_enabled:
+            sort = self.search_sort
+
+            def fetch():
+                if sort == "updated":  # one reordered page; it can't be paged through
+                    items, _ = self.store.search_ego(text, sort="updated")
+                    return items, 1, 0
+                return self.store.browse_ego(text, 1, sort, self.all_versions)
+
             def done(res, err):
                 if sid != self._search_id:
                     return
-                remote = res[0] if res else []
+                remote, pages, total = res if res else ([], 0, 0)
                 seen = {l.uuid for l in local}
-                self._render_search(text, local, [l for l in remote if l.uuid not in seen], err=err)
+                self._render_search(text, local, [l for l in remote if l.uuid not in seen], err=err,
+                                    sort=sort, pages=pages, total=total)
 
             GLib.timeout_add(300, lambda: (sid == self._search_id and
-                                           net.run_async(self.store.search_ego, done, text, sort=self.search_sort), False)[1])
+                                           net.run_async(fetch, done), False)[1])
 
     def _sort_row(self):
         row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
@@ -379,9 +489,22 @@ class MainWindow(Adw.ApplicationWindow):
 
         drop.connect("notify::selected", changed)
         row.append(drop)
+        if self.store.shell_version:
+            major = str(self.store.shell_version).split(".")[0]
+            row.append(Gtk.Label(label=f"Only for GNOME {major}", margin_start=12))
+            sw = Gtk.Switch(active=not self.all_versions, valign=Gtk.Align.CENTER)
+            sw.update_property([Gtk.AccessibleProperty.LABEL], [f"Only extensions for GNOME {major}"])
+
+            def flipped(s, _p):
+                self.all_versions = not s.get_active()
+                self._on_search(self.search_entry)
+
+            sw.connect("notify::active", flipped)
+            row.append(sw)
         return row
 
-    def _render_search(self, text, local, remote, loading=False, err=None):
+    def _render_search(self, text, local, remote, loading=False, err=None, sort="popularity",
+                       pages=1, total=0):
         clamp = Adw.Clamp(maximum_size=1100, margin_top=18, margin_bottom=36, margin_start=16, margin_end=16)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         clamp.set_child(box)
@@ -390,7 +513,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self.store.ego_enabled:
             box.append(self._sort_row())
         if remote:
-            box.append(self._section("On extensions.gnome.org", remote))
+            box.append(self._paged_section("On extensions.gnome.org", text, sort, remote, pages, total))
         if loading and remote is None:
             box.append(loading_page("Searching extensions.gnome.org…"))
         if err:

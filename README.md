@@ -35,11 +35,20 @@ Turn extensions on or off, open their settings or remove them. Extensions that c
 
 ### Search
 
-Search across every catalog, and extensions.gnome.org when it's turned on. Pasting a repository link here opens the install-from-link view.
+Search across every catalog, and extensions.gnome.org when it's turned on, with Show More to page through every match. Pasting a repository link here opens the install-from-link view.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/06-search.png">
   <img src="docs/screenshots/06-search.png" alt="Search">
+</picture>
+
+### Every extension on extensions.gnome.org
+
+The end of Explore lists every extension on extensions.gnome.org, most popular first, a page at a time. A switch narrows it to the ones with a release for your GNOME version.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/07-all.png">
+  <img src="docs/screenshots/07-all.png" alt="Every extension on extensions.gnome.org, with Show More">
 </picture>
 
 ### Install from a git link
