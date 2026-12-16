@@ -14,4 +14,4 @@ rt=/run/user/$(id -u tester)
 mkdir -p "$rt"
 chown -R tester /home/tester "$rt" && chmod 700 "$rt"
 exec runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR="$rt" \
-  dbus-run-session -- python3 /home/tester/in_shell.py "$uuid"
+  sh -c 'dbus-run-session -- python3 /home/tester/in_shell.py "$0" 2>/tmp/session.log' "$uuid"
