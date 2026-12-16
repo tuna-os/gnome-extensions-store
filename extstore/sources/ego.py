@@ -134,13 +134,29 @@ def query(search: str = "", *, sort: str = "popularity", page: int = 1,
     return items, int(data.get("numpages", 1) or 1)
 
 
-def browse(search: str = "", *, sort: str = "popularity", page: int = 1,
-           shell_version: str | None = None, per_page: int = 48) -> tuple[list[Listing], int, int]:
+# extensions.gnome.org sends at most this many extensions a page, whatever
+# n_per_page asks for, and its "total" field counts only that page.
+PAGE_SIZE = 25
+
+
+def browse(search: str = "", *, sort: str = "downloads", page: int = 1,
+           shell_version: str | None = None) -> tuple[list[Listing], int, int]:
     """One page of every match, for paging through all of them: the
-    listings, how many pages there are and how many extensions match."""
-    data = query_raw(search, sort=sort, page=page, shell_version=shell_version, per_page=per_page)
-    items = [listing_from_json(e) for e in data.get("extensions", []) if e.get("uuid")]
-    return items, int(data.get("numpages", 1) or 1), int(data.get("total", len(items)) or 0)
+    listings, how many pages there are and, on the first page, how many
+    extensions match (0 on later pages)."""
+    data = query_raw(search, sort=sort, page=page, shell_version=shell_version, per_page=PAGE_SIZE)
+    raw = [e for e in data.get("extensions", []) if e.get("uuid")]
+    items = [listing_from_json(e) for e in raw]
+    pages = int(data.get("numpages", 1) or 1)
+    total = 0
+    if page == 1:
+        if pages <= 1:
+            total = len(raw)
+        else:
+            # Every page but the last is full; count the last one.
+            last = query_raw(search, sort=sort, page=pages, shell_version=shell_version, per_page=PAGE_SIZE)
+            total = (pages - 1) * len(raw) + len([e for e in last.get("extensions", []) if e.get("uuid")])
+    return items, pages, total
 
 
 def info(uuid: str, shell_version: str | None = None) -> Listing | None:

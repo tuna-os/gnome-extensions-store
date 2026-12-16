@@ -16,22 +16,31 @@ class TestBrowse(unittest.TestCase):
         self.calls = []
         self._orig = ego.query_raw
 
-        def fake(search="", *, sort="popularity", page=1, shell_version=None, per_page=24):
+        def fake(search="", *, sort="downloads", page=1, shell_version=None, per_page=24):
+            # Like extensions.gnome.org: 25 a page whatever is asked, "total"
+            # counts the page, and the last of 142 pages holds 19.
             self.calls.append((search, sort, page, shell_version, per_page))
-            return {"extensions": [{"uuid": f"e{page}@x.org", "name": "E", "shell_version_map": {}},
-                                   {"name": "no uuid"}],
-                    "total": 3519, "numpages": 74}
+            n = 19 if page == 142 else 25
+            exts = [{"uuid": f"e{page}-{i}@x.org", "name": "E", "shell_version_map": {}} for i in range(n)]
+            return {"extensions": exts + [{"name": "no uuid"}], "total": n, "numpages": 142}
 
         ego.query_raw = fake
 
     def tearDown(self):
         ego.query_raw = self._orig
 
-    def test_browse_reports_pages_and_total(self):
+    def test_first_page_counts_every_extension(self):
+        items, pages, total = ego.browse()
+        self.assertEqual(len(items), 25)
+        self.assertEqual((pages, total), (142, 141 * 25 + 19))
+        self.assertEqual([c[2] for c in self.calls], [1, 142], "reads the last page once to count it")
+        self.assertEqual(self.calls[0], ("", "downloads", 1, None, ego.PAGE_SIZE))
+
+    def test_later_pages_dont_recount(self):
         items, pages, total = ego.browse(page=3)
-        self.assertEqual([l.uuid for l in items], ["e3@x.org"])
-        self.assertEqual((pages, total), (74, 3519))
-        self.assertEqual(self.calls[-1], ("", "popularity", 3, None, 48))
+        self.assertEqual(items[0].uuid, "e3-0@x.org")
+        self.assertEqual((pages, total), (142, 0))
+        self.assertEqual(len(self.calls), 1)
 
     def test_store_filters_by_gnome_only_when_asked(self):
         store = mock.Mock(ego_enabled=True, shell_version="48.2")

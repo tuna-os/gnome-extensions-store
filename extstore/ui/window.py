@@ -108,6 +108,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.explore_content = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.search_content = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self._load_more: dict = {}
+        for sc in (self.explore_content, self.search_content):
+            sc.connect("edge-reached", self._edge_reached)
         self.explore.add_named(loading_page("Loading extensions…"), "loading")
         self.explore.add_named(self.explore_content, "home")
         self.explore.add_named(self.search_content, "search")
@@ -179,7 +182,7 @@ class MainWindow(Adw.ApplicationWindow):
                 # (extensions.gnome.org's sorts are popularity, downloads,
                 # created, name and relevance; "recent" now answers 404.)
                 try:
-                    popular = self.store.browse_ego("", 1, "popularity", self.all_versions)
+                    popular = self.store.browse_ego("", 1, "downloads", self.all_versions)
                 except net.NetError as e:
                     errs.append(str(e))
                 try:
@@ -320,7 +323,7 @@ class MainWindow(Adw.ApplicationWindow):
         """Every extension on extensions.gnome.org, most popular first, a page
         at a time."""
         holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        sub = "Most popular first."
+        sub = "Most downloaded first."
         toggle = None
         if self.store.shell_version:
             major = str(self.store.shell_version).split(".")[0]
@@ -341,7 +344,7 @@ class MainWindow(Adw.ApplicationWindow):
                         parent.insert_child_after(self._all_section(*res), holder)
                         parent.remove(holder)
 
-                net.run_async(self.store.browse_ego, done, "", 1, "popularity", self.all_versions)
+                net.run_async(self.store.browse_ego, done, "", 1, "downloads", self.all_versions)
 
             toggle.connect("notify::active", flipped)
             row = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
@@ -351,13 +354,15 @@ class MainWindow(Adw.ApplicationWindow):
         self.all_section = holder
         holder.append(self._paged_section(f"All {total:,} on extensions.gnome.org" if total
                                           else "All of extensions.gnome.org",
-                                          "", "popularity", first, numpages, total, sub, toggle))
+                                          "", "downloads", first, numpages, total, sub, toggle,
+                                          scroller=self.explore_content))
         return holder
 
     def _paged_section(self, title, text, sort, first, numpages, total, subtitle="",
-                       suffix=None) -> Gtk.Widget:
+                       suffix=None, scroller=None) -> Gtk.Widget:
         """A section that pages through every extensions.gnome.org match with
-        a Show More button."""
+        a Show More button, and loads the next page by itself when the
+        scroller reaches the bottom."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         head = Gtk.Box(spacing=12)
         t = Gtk.Label(label=title, xalign=0, hexpand=True)
@@ -409,7 +414,16 @@ class MainWindow(Adw.ApplicationWindow):
 
         more.connect("clicked", clicked)
         add(first)
+        if scroller is not None:
+            def at_bottom():
+                if more.get_visible() and more.get_sensitive() and more.get_mapped():
+                    clicked(more)
+            self._load_more[scroller] = at_bottom
         return box
+
+    def _edge_reached(self, scroller, pos):
+        if pos == Gtk.PositionType.BOTTOM and scroller in self._load_more:
+            self._load_more[scroller]()
 
     def _banner_carousel(self, items) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -513,7 +527,8 @@ class MainWindow(Adw.ApplicationWindow):
         if self.store.ego_enabled:
             box.append(self._sort_row())
         if remote:
-            box.append(self._paged_section("On extensions.gnome.org", text, sort, remote, pages, total))
+            box.append(self._paged_section("On extensions.gnome.org", text, sort, remote, pages, total,
+                                           scroller=self.search_content))
         if loading and remote is None:
             box.append(loading_page("Searching extensions.gnome.org…"))
         if err:

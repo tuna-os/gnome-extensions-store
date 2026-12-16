@@ -108,7 +108,7 @@ class Store:
             return ego.query_updated(text, shell_version=self.shell_version), 1
         return ego.query(text, sort=sort, page=page, shell_version=self.shell_version)
 
-    def browse_ego(self, text: str = "", page: int = 1, sort: str = "popularity",
+    def browse_ego(self, text: str = "", page: int = 1, sort: str = "downloads",
                    every_version: bool = False):
         """A page of all extensions.gnome.org matches: (listings, pages, total).
         With every_version, also those with no release for this GNOME."""

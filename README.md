@@ -44,7 +44,7 @@ Search across every catalog, and extensions.gnome.org when it's turned on, with 
 
 ### Every extension on extensions.gnome.org
 
-The end of Explore lists every extension on extensions.gnome.org, most popular first, a page at a time. A switch narrows it to the ones with a release for your GNOME version.
+The end of Explore lists every extension on extensions.gnome.org, most downloaded first, loading more as you scroll. A switch narrows it to the ones with a release for your GNOME version.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/07-all.png">
