@@ -1,0 +1,14 @@
+{
+  "summary": "Tells you when a restart is due",
+  "description": "Adds a top-bar menu only when a restart is due: an update is staged and a restart finishes it, or the computer has been up for more than 30 days.\n\nNothing shows the rest of the time.",
+  "categories": [
+    "System"
+  ],
+  "icon": "org.tuna.extensions.PowerStatus.png",
+  "screenshots": [
+    {
+      "file": "shot-restart-due.jpg",
+      "caption": "When an update is waiting for a restart"
+    }
+  ]
+}

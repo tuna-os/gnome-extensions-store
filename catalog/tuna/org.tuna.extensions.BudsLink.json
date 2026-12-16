@@ -1,0 +1,9 @@
+{
+  "summary": "Earbud battery levels and controls in the top bar",
+  "description": "Shows the battery level of each supported earbud and the case in a top-bar menu, with the controls your earbuds offer.\n\nNeeds: the BudsLink app and earbuds it supports, connected over Bluetooth. The menu appears only while such a device is connected.",
+  "categories": [
+    "Devices"
+  ],
+  "icon": "org.tuna.extensions.BudsLink.png",
+  "screenshots": []
+}

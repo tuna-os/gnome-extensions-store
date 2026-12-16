@@ -1,0 +1,14 @@
+{
+  "summary": "Start and stop Syncthing from Quick Settings",
+  "description": "A Sync Folder toggle in Quick Settings that starts and stops your Syncthing user service and shows whether it is running.\n\nNeeds: Syncthing installed with a user service. The service name and web interface port can be changed in Settings.",
+  "categories": [
+    "Network"
+  ],
+  "icon": "org.tuna.extensions.Syncthing.png",
+  "screenshots": [
+    {
+      "file": "shot-quick-settings.jpg",
+      "caption": "The Sync Folder toggle in Quick Settings"
+    }
+  ]
+}

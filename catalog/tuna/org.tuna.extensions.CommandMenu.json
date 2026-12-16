@@ -1,0 +1,14 @@
+{
+  "summary": "Your own commands in a top-bar menu",
+  "description": "A top-bar menu of commands you choose: add, rename, reorder and hide entries, with section headings. Set the button to an icon, text or both.\n\nIt reads the Custom Command Menu settings, so entries you made under GNOME carry over. Edit them from the store's Settings button.",
+  "categories": [
+    "Productivity"
+  ],
+  "icon": "org.tuna.extensions.CommandMenu.png",
+  "screenshots": [
+    {
+      "file": "shot-command-menu.jpg",
+      "caption": "The command menu in the top bar"
+    }
+  ]
+}

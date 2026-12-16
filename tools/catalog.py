@@ -324,7 +324,10 @@ def _site_entry(e: dict) -> dict:
 
 def _mirror_image(url: str, dest_dir: Path, stem: str) -> str:
     """Download an image once, check it really is one, return its file name."""
-    data = net.fetch_bytes(url)
+    return _save_image(net.fetch_bytes(url), url, dest_dir, stem)
+
+
+def _save_image(data: bytes, url: str, dest_dir: Path, stem: str) -> str:
     if len(data) > MAX_IMAGE:
         raise CatalogToolError(f"{url} is larger than 8 MB.")
     ext = next((e for m, e in IMAGE_MAGIC.items() if data.startswith(m)), None)
@@ -366,6 +369,31 @@ def tuna_bundled_entry(man: "tuna.Manifest") -> dict:
             "platform": "tuna", "bundled": True, "capabilities": man.capabilities,
             "review": {"status": "reviewed", "by": "Tuna Desktop", "date": "",
                        "notes": "First-party; built and shipped with Tuna Desktop."}}
+
+
+def dress_tuna_entry(x: dict, overlays: Path, out: Path) -> None:
+    """Add this repo's text, icon and screenshots (catalog/tuna) to a Tuna
+    Desktop entry; its manifest only has a name and one line."""
+    f = overlays / f"{x['uuid']}.json"
+    if not f.is_file():
+        return
+    o = json.loads(f.read_text())
+    for key in ("summary", "categories"):
+        if o.get(key):
+            x[key] = o[key]
+    if o.get("description"):  # keep the snapshot's note about the GNOME extension replaced
+        note = [p for p in x.get("description", "").split("\n\n") if p.startswith("Tuna's version of")]
+        x["description"] = "\n\n".join([o["description"], *note])
+    rel = Path("shots") / x["uuid"]
+
+    def copy(name, stem):
+        src = overlays / name
+        return f"{rel.as_posix()}/{_save_image(src.read_bytes(), str(src), out / rel, stem)}"
+
+    if o.get("icon"):
+        x["icon"] = copy(o["icon"], "icon")
+    x["screenshots"] = [{"url": copy(s["file"], str(i)), "caption": s.get("caption", "")}
+                        for i, s in enumerate(o.get("screenshots", []))]
 
 
 def cmd_tuna_snapshot(a) -> int:
@@ -511,6 +539,7 @@ def cmd_build(a) -> int:
         for x in snap.get("extensions", []):
             if x["uuid"] not in known and UUID_RE.match(x["uuid"]):
                 x["review"]["date"] = (snap.get("fetched") or "")[:10]
+                dress_tuna_entry(x, cdir / "tuna", out)
                 index["extensions"].append(x)
                 known.add(x["uuid"])
                 added.append(x["uuid"])

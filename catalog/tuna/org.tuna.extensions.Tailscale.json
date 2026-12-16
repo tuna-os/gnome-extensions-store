@@ -1,0 +1,18 @@
+{
+  "summary": "Connect, pick an exit node and set Tailscale preferences",
+  "description": "Shows Tailscale's status in the top bar and adds a Quick Settings toggle to connect and disconnect, choose an exit node, and switch Accept Routes, Accept DNS, Allow LAN Access and Shields Up.\n\nNeeds: Tailscale installed and its service running.",
+  "categories": [
+    "Network"
+  ],
+  "icon": "org.tuna.extensions.Tailscale.png",
+  "screenshots": [
+    {
+      "file": "shot-tailscale-menu.jpg",
+      "caption": "Exit nodes and preferences in Quick Settings (example devices)"
+    },
+    {
+      "file": "shot-quick-settings.jpg",
+      "caption": "The toggle and top-bar indicator"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "summary": "Your phone in Quick Settings",
+  "description": "Your paired phone and other devices in Quick Settings: see battery level, ring the device, send files, share the clipboard, send messages and browse, over KDE Connect.\n\nNeeds: the Valent app, and KDE Connect on the other device.",
+  "categories": [
+    "Devices"
+  ],
+  "icon": "org.tuna.extensions.Valent.png",
+  "screenshots": []
+}
