@@ -367,6 +367,7 @@ def tuna_bundled_entry(man: "tuna.Manifest") -> dict:
             "author": "Tuna Desktop", "license": man.license,
             "homepage": man.url or f"https://github.com/{TUNA_REPO}", "categories": ["System"],
             "platform": "tuna", "bundled": True, "capabilities": man.capabilities,
+            "replaces": list(man.gnome_uuid),
             "review": {"status": "reviewed", "by": "Tuna Desktop", "date": "",
                        "notes": "First-party; built and shipped with Tuna Desktop."}}
 
@@ -394,6 +395,24 @@ def dress_tuna_entry(x: dict, overlays: Path, out: Path) -> None:
         x["icon"] = copy(o["icon"], "icon")
     x["screenshots"] = [{"url": copy(s["file"], str(i)), "caption": s.get("caption", "")}
                         for i, s in enumerate(o.get("screenshots", []))]
+
+
+def use_ego_icon(x: dict, ego_by_uuid: dict, out: Path) -> bool:
+    """Give a Tuna Desktop entry the extensions.gnome.org icon of the GNOME
+    extension it replaces, so it looks like the extension people know. Takes
+    the first replaced extension that has its own icon there; keeps the
+    entry's current icon when none has one or the download fails."""
+    for u in x.get("replaces") or []:
+        url = (ego_by_uuid.get(u) or {}).get("icon")
+        if not url:
+            continue
+        rel = Path("shots") / x["uuid"]
+        try:
+            x["icon"] = f"{rel.as_posix()}/{_mirror_image(url, out / rel, 'icon')}"
+            return True
+        except (CatalogToolError, net.NetError) as err:
+            print(f"::warning::{x['uuid']}: couldn't use the icon of {u}: {err}")
+    return False
 
 
 def cmd_tuna_snapshot(a) -> int:
@@ -540,6 +559,7 @@ def cmd_build(a) -> int:
             if x["uuid"] not in known and UUID_RE.match(x["uuid"]):
                 x["review"]["date"] = (snap.get("fetched") or "")[:10]
                 dress_tuna_entry(x, cdir / "tuna", out)
+                use_ego_icon(x, ego_by_uuid, out)
                 index["extensions"].append(x)
                 known.add(x["uuid"])
                 added.append(x["uuid"])

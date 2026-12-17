@@ -198,6 +198,37 @@ class Bundled(TunaCase):
         self.assertTrue(l.bundled)
         self.assertEqual((l.platform, l.trust.value, l.releases), ("tuna", "system", []))
         self.assertIn("clock@example.org", l.description)
+        self.assertEqual(entry["replaces"], ["clock@example.org"])
+
+    def test_uses_the_replaced_extensions_icon(self):
+        import sys
+        from pathlib import Path
+        from unittest import mock
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import catalog as tool
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+        x = {"uuid": "org.example.Clock", "icon": "shots/org.example.Clock/icon-placeholder.png",
+             "replaces": ["noicon@example.org", "clock@example.org"]}
+        ego = {"noicon@example.org": {"icon": ""},
+               "clock@example.org": {"icon": "https://extensions.gnome.org/extension-data/icons/icon_1.png"}}
+        with mock.patch.object(tool.net, "fetch_bytes", return_value=png) as fetch:
+            self.assertTrue(tool.use_ego_icon(x, ego, self.tmp))
+        fetch.assert_called_once_with("https://extensions.gnome.org/extension-data/icons/icon_1.png")
+        self.assertRegex(x["icon"], r"^shots/org\.example\.Clock/icon-[0-9a-f]{12}\.png$")
+        self.assertTrue((self.tmp / x["icon"]).is_file())
+
+    def test_keeps_its_own_icon_without_one_on_ego(self):
+        import sys
+        from pathlib import Path
+        from unittest import mock
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import catalog as tool
+        x = {"uuid": "org.example.Clock", "icon": "shots/org.example.Clock/icon-own.png",
+             "replaces": ["clock@example.org"]}
+        with mock.patch.object(tool.net, "fetch_bytes", side_effect=tool.net.NetError("offline")):
+            self.assertFalse(tool.use_ego_icon(x, {"clock@example.org": {"icon": "https://e.org/i.png"}}, self.tmp))
+        self.assertFalse(tool.use_ego_icon(x, {}, self.tmp))
+        self.assertEqual(x["icon"], "shots/org.example.Clock/icon-own.png")
 
 
 class SettingsTable(unittest.TestCase):

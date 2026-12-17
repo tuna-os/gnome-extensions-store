@@ -87,6 +87,12 @@ tuna-snapshot`) and lists them as entries with `"bundled": true` under
 system that has them the store shows them as part of the system with an on/off
 switch, and on one that doesn't it says to update Tuna Desktop.
 
+Each such entry lists the GNOME Shell extensions it replaces in `"replaces"`
+(UUIDs from the manifest's `gnome-uuid`). When the extensions.gnome.org copy is
+available, the build gives the entry the icon of the first of those with its own
+icon there, so it looks like the extension people already know. Otherwise it
+keeps the icon from `catalog/tuna`.
+
 Rules the app applies:
 
 - Relative URLs are resolved against the `index.json` URL.
