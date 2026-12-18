@@ -28,6 +28,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -67,7 +68,7 @@ def _safe_member(name: str) -> bool:
     if not name or name.startswith(("/", "\\")) or "\\" in name:
         return False
     p = PurePosixPath(name)
-    if ":" in p.parts[0]:
+    if not p.parts or ":" in p.parts[0]:
         return False
     return ".." not in p.parts
 
@@ -90,7 +91,7 @@ def validate_metadata(meta: dict) -> dict:
 def inspect_zip(path: str | Path) -> Inspected:
     try:
         zf = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as e:
+    except (zipfile.BadZipFile, OSError, NotImplementedError, EOFError, zlib.error, ValueError) as e:
         raise InstallError("This file isn't a valid zip archive.") from e
     with zf:
         infos = zf.infolist()
@@ -123,6 +124,8 @@ def inspect_zip(path: str | Path) -> Inspected:
             meta = json.loads(zf.read(meta_name).decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
             raise InstallError("metadata.json isn't valid JSON.") from e
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError) as e:
+            raise InstallError("metadata.json can't be read from this archive.") from e
         meta = validate_metadata(meta)
         files = [n[len(prefix):] for n in names if n.startswith(prefix) and not n.endswith("/")]
         if "extension.js" not in files:

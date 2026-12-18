@@ -45,12 +45,19 @@ def parse(arg: str) -> LinkAction:
     arg = arg.strip()
     if not arg:
         raise LinkError("Empty link.")
-    p = urllib.parse.urlparse(arg)
+    try:
+        p = urllib.parse.urlparse(arg)
+    except ValueError as e:  # e.g. "http://[" (invalid IPv6 host)
+        raise LinkError(f"GNOME Extensions Store doesn't understand this link: {arg}") from e
 
     if p.scheme == "file":
         return LinkAction("install-file", urllib.parse.unquote(p.path))
-    if p.scheme == "" and (arg.endswith(".zip") or Path(arg).exists()):
-        return LinkAction("install-file", str(Path(arg).expanduser().resolve()))
+    if p.scheme == "":
+        try:
+            if arg.endswith(".zip") or Path(arg).exists():
+                return LinkAction("install-file", str(Path(arg).expanduser().resolve()))
+        except (ValueError, OSError, RuntimeError) as e:  # NUL bytes, ~user, loops
+            raise LinkError(f"GNOME Extensions Store doesn't understand this link: {arg}") from e
 
     if p.scheme == SCHEME:
         rest = arg[len(SCHEME) + 1:]
