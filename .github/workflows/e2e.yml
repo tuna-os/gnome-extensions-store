@@ -42,6 +42,7 @@ jobs:
           arch: ${{ matrix.arch }}
           upload-artifact: false
           cache-key: e2e-${{ matrix.arch }}-${{ hashFiles('build-aux/*.json') }}
+          save-cache: ${{ github.event_name != 'pull_request' }}
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.arch }}
