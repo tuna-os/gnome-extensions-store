@@ -8,7 +8,6 @@ reports each as running. Run:  dbus-run-session -- python3 tests/fake_tuna_shell
 import json
 import os
 import sys
-import tomllib
 from pathlib import Path
 
 from gi.repository import Gio, GLib

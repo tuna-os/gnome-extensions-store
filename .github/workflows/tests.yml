@@ -24,6 +24,8 @@ jobs:
         run: |
           echo '{"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
+      - name: Lint
+        run: pip install ruff==0.17.8 && ruff check extstore tools tests
       - name: Unit tests
         run: python -m unittest discover -s tests -v
       - name: Check the example extension

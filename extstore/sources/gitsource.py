@@ -199,7 +199,7 @@ def _safe_extract_tar(data: bytes, dest: Path) -> Path:
         except TypeError:  # Python < 3.12
             for m in tf.getmembers():
                 if m.issym() or m.islnk() or m.name.startswith("/") or ".." in Path(m.name).parts:
-                    raise SourceError(f"The archive has an unsafe path: {m.name}")
+                    raise SourceError(f"The archive has an unsafe path: {m.name}") from None
             tf.extractall(dest)
     entries = [p for p in dest.iterdir()]
     return entries[0] if len(entries) == 1 and entries[0].is_dir() else dest

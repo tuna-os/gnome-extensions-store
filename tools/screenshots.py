@@ -102,8 +102,6 @@ def prepare_home(tmp: Path) -> dict[str, str]:
 def seed_tuna(env: dict[str, str]) -> list[str]:
     """Put Tuna's real manifests where a Tuna system keeps them. Returns the
     ids to show as running."""
-    import json
-    import urllib.request
     sys.path.insert(0, str(ROOT))
     from extstore import net, tuna
 

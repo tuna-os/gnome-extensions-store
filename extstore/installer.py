@@ -112,7 +112,6 @@ def inspect_zip(path: str | Path) -> Inspected:
 
         candidates = [n for n in names if PurePosixPath(n).name == "metadata.json"]
         if not candidates:
-            from . import tuna  # imported here: tuna.py builds on this module
             if any(n.endswith(".toml") and "/" not in n for n in names):
                 raise InstallError("This is a Tuna Desktop extension. GNOME Shell can't run it; "
                                    "install it on Tuna Desktop instead.")
