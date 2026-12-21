@@ -99,6 +99,35 @@ class TestGitParse(unittest.TestCase):
 
 
 class TestInstaller(Env):
+    def test_safe_member_rejects_unsafe_paths(self):
+        from extstore.installer import _safe_member
+
+        for name in ("", "/absolute", "\\absolute", "nested\\file", "C:/file", "../outside",
+                     "nested/../outside"):
+            with self.subTest(name=name):
+                self.assertFalse(_safe_member(name))
+        for name in ("extension.js", "nested/file.js"):
+            with self.subTest(name=name):
+                self.assertTrue(_safe_member(name))
+
+    def test_validate_metadata_requires_valid_fields(self):
+        from extstore.installer import InstallError, validate_metadata
+
+        base = {"uuid": "hello@extstore.example", "name": "Hello", "shell-version": ["48", 49]}
+        validated = validate_metadata(dict(base))
+        self.assertEqual(validated["shell-version"], ["48", "49"])
+        with self.assertRaisesRegex(InstallError, "JSON object"):
+            validate_metadata(None)
+        for changes, message in (
+            ({"uuid": "../outside"}, "valid uuid"),
+            ({"name": "  "}, "has no name"),
+            ({"shell-version": []}, "shell-version"),
+            ({"shell-version": "48"}, "shell-version"),
+            ({"shell-version": ["48", None]}, "shell-version"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(InstallError, message):
+                validate_metadata(dict(base, **changes))
+
     def test_install_and_remove(self):
         from extstore import installer, paths
         z = self.make_zip(prefix="hello@extstore.example/")

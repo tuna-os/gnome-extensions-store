@@ -65,7 +65,7 @@ class Inspected:
 
 
 def _safe_member(name: str) -> bool:
-    if not name or name.startswith(("/", "\\")) or "\\" in name:
+    if not name or name.startswith("/") or "\\" in name:
         return False
     p = PurePosixPath(name)
     if not p.parts or ":" in p.parts[0]:
@@ -77,7 +77,7 @@ def validate_metadata(meta: dict) -> dict:
     if not isinstance(meta, dict):
         raise InstallError("metadata.json isn't a JSON object.")
     uuid = meta.get("uuid")
-    if not isinstance(uuid, str) or not UUID_RE.match(uuid) or uuid in (".", ".."):
+    if not isinstance(uuid, str) or not UUID_RE.match(uuid):
         raise InstallError("metadata.json has no valid uuid.")
     if not isinstance(meta.get("name"), str) or not meta["name"].strip():
         raise InstallError("metadata.json has no name.")

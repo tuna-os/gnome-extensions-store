@@ -54,6 +54,14 @@ class NetTest(unittest.TestCase):
                     net.download_to_file(url)
             op.assert_not_called()
 
+    def test_scheme_check_allows_only_supported_schemes(self):
+        for scheme in ("https", "http", "file"):
+            with self.subTest(scheme=scheme):
+                net._check_scheme(f"{scheme}://example.com/file")
+        for scheme in ("ftp", "gopher", "javascript", ""):
+            with self.subTest(scheme=scheme), self.assertRaisesRegex(net.NetError, "Unsupported address"):
+                net._check_scheme(f"{scheme}://example.com/file")
+
     def test_sha256_mismatch_leaves_no_temp_file(self):
         with mock.patch("urllib.request.urlopen", return_value=FakeResp(b"payload")):
             with self.assertRaises(net.NetError):

@@ -200,6 +200,19 @@ Flatpak from `build-aux/org.tunaos.ExtensionsStore.json`. The Flatpak talks to
 `org.gnome.Shell.Extensions` and has write access only to the two GNOME Shell
 extension folders and GNOME Shell's enabled-extensions setting.
 
+### Mutation testing
+
+Install the configured version and run mutation testing:
+
+```
+python3 -m pip install mutmut==2.4.4
+mutmut run
+mutmut results
+```
+
+The configuration limits mutation testing to `installer.py`, `links.py` and
+`net.py`, using the corresponding core and network unit tests (no GTK UI).
+
 ### Retaking the screenshots
 
 `python3 tools/screenshots.py` (and `--desktop tuna` for the Tuna Desktop ones, in
