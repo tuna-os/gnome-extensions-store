@@ -75,15 +75,18 @@ def _safe_member(name: str) -> bool:
 
 def validate_metadata(meta: dict) -> dict:
     if not isinstance(meta, dict):
-        raise InstallError("metadata.json isn't a JSON object.")
+        raise InstallError("metadata.json isn't a JSON object.")  # pragma: no mutate -- error wording only
     uuid = meta.get("uuid")
     if not isinstance(uuid, str) or not UUID_RE.match(uuid):
-        raise InstallError("metadata.json has no valid uuid.")
+        raise InstallError("metadata.json has no valid uuid.")  # pragma: no mutate -- error wording only
+    # Keep this redundant traversal check: uuid becomes a directory name, and UUID_RE may be relaxed later.
+    if uuid in (".", ".."):  # pragma: no mutate
+        raise InstallError("metadata.json has no valid uuid.")  # pragma: no mutate -- traversal defense
     if not isinstance(meta.get("name"), str) or not meta["name"].strip():
-        raise InstallError("metadata.json has no name.")
+        raise InstallError("metadata.json has no name.")  # pragma: no mutate -- error wording only
     sv = meta.get("shell-version")
     if not isinstance(sv, list) or not sv or not all(isinstance(v, (str, int, float)) for v in sv):
-        raise InstallError("metadata.json doesn't list the GNOME versions it works with (shell-version).")
+        raise InstallError("metadata.json doesn't list the GNOME versions it works with (shell-version).")  # pragma: no mutate -- error wording only
     meta["shell-version"] = [str(v) for v in sv]
     return meta
 

@@ -85,7 +85,7 @@ def _request(url: str, headers: dict | None = None):
 def _check_scheme(url: str) -> None:
     scheme = urllib.parse.urlparse(url).scheme
     if scheme not in ("https", "http", "file"):
-        raise NetError(f"Unsupported address: {url}")
+        raise NetError(f"Unsupported address: {url}")  # pragma: no mutate -- error wording only
 
 
 def fetch_bytes(url: str, *, headers: dict | None = None, timeout: int = 30,

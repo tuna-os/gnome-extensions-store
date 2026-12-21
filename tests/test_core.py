@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).parent
 FIXTURE = HERE / "fixtures" / "hello-extension"
@@ -127,6 +128,16 @@ class TestInstaller(Env):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(InstallError, message):
                 validate_metadata(dict(base, **changes))
+
+    def test_validate_metadata_blocks_dot_uuids_if_pattern_is_relaxed(self):
+        from extstore import installer
+
+        base = {"name": "Hello", "shell-version": ["48"]}
+        relaxed_pattern = mock.Mock(match=mock.Mock(return_value=True))
+        with mock.patch.object(installer, "UUID_RE", relaxed_pattern):
+            for uuid in (".", ".."):
+                with self.subTest(uuid=uuid), self.assertRaises(installer.InstallError):
+                    installer.validate_metadata(dict(base, uuid=uuid))
 
     def test_install_and_remove(self):
         from extstore import installer, paths
