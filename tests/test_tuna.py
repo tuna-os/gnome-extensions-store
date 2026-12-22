@@ -73,6 +73,12 @@ class Manifests(TunaCase):
             with self.assertRaises(InstallError, msg=text):
                 tuna.parse_manifest(text)
 
+    def test_rejects_deeply_nested_toml(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        with self.assertRaisesRegex(InstallError, "nested too deeply"):
+            tuna.parse_manifest("x = " + "[" * 5000 + "]" * 5000)
+
     def test_system_manifest_may_use_absolute_exec(self):
         from extstore import tuna
         m = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"'),
