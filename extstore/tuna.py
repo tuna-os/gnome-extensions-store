@@ -100,8 +100,6 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
         raise InstallError("The manifest is nested too deeply.") from e
     except ValueError as e:  # TOMLDecodeError, or an integer with too many digits
         raise InstallError(f"The manifest isn't valid TOML: {e}") from e
-    except RecursionError as e:
-        raise InstallError("The manifest is nested too deeply.") from e
     unknown = set(d) - _TOP_KEYS
     if unknown:
         raise InstallError(f"The manifest has keys Tuna doesn't know: {', '.join(sorted(unknown))}.")
