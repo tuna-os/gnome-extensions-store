@@ -83,11 +83,22 @@ class Manifest:
                 "license": self.license, "url": self.url}
 
 
+def _text(d: dict, key: str) -> str:
+    """The value of `key` as text. str() itself refuses integers with
+    thousands of digits and values nested too deeply."""
+    try:
+        return str(d.get(key, ""))
+    except (ValueError, RecursionError) as e:
+        raise InstallError(f"The manifest's {key} is malformed.") from e
+
+
 def parse_manifest(text: str, *, user: bool = True) -> Manifest:
     """Parse and validate a manifest the way the shell does."""
     try:
         d = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
+    except RecursionError as e:
+        raise InstallError("The manifest is nested too deeply.") from e
+    except ValueError as e:  # TOMLDecodeError, or an integer with too many digits
         raise InstallError(f"The manifest isn't valid TOML: {e}") from e
     unknown = set(d) - _TOP_KEYS
     if unknown:
@@ -99,14 +110,17 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
         if not isinstance(d.get(key), str) or not d[key].strip():
             raise InstallError(f"The manifest has no {key}.")
     if d.get("api") != API_VERSION:
-        raise InstallError(f"It was written for extension API {d.get('api')}; this Tuna runs API {API_VERSION}.")
+        raise InstallError(f"It was written for extension API {_text(d, 'api') or 'none'}; this Tuna runs API {API_VERSION}.")
     caps = d.get("capabilities", [])
     if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
         raise InstallError("The manifest's capabilities must be a list of names.")
     bad = [c for c in caps if c not in CAPABILITIES]
     if bad:
         raise InstallError(f"The manifest asks for capabilities Tuna doesn't have: {', '.join(bad)}.")
-    for t in d.get("supersedes-tray-item", []) or []:
+    tray = d.get("supersedes-tray-item") or []
+    if not isinstance(tray, list):
+        raise InstallError("supersedes-tray-item must be a list of tables.")
+    for t in tray:
         if not isinstance(t, dict) or set(t) - _TRAY_KEYS:
             raise InstallError("A supersedes-tray-item entry has keys Tuna doesn't know.")
     st = d.get("settings")
@@ -121,8 +135,8 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
         p = PurePosixPath(exe)
         if p.is_absolute() or ".." in p.parts or not p.parts or p.parts[0] != ext_id or len(p.parts) < 2:
             raise InstallError(f"exec must point inside the extension's own folder ({ext_id}/...), not {exe!r}.")
-    return Manifest(id=ext_id, name=d["name"].strip(), exec=exe, description=str(d.get("description", "")),
-                    license=str(d.get("license", "")), url=str(d.get("url", "")),
+    return Manifest(id=ext_id, name=d["name"].strip(), exec=exe, description=_text(d, "description"),
+                    license=_text(d, "license"), url=_text(d, "url"),
                     capabilities=list(caps), gnome_uuid=list(gu), settings=st)
 
 

@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from extstore import links
+from extstore import links, tuna
 from extstore.installer import InstallError, Inspected, _safe_member, inspect_zip
 
 ITERATIONS = 2000
@@ -50,6 +50,50 @@ def make_zip(members):
 
 META = json.dumps({"uuid": "a@b.c", "name": "A", "shell-version": ["46"]})
 VALID = make_zip([("metadata.json", META), ("extension.js", "x")])
+
+MANIFEST = {
+    "id": '"org.example.Clock"', "name": '"Clock"', "exec": '"org.example.Clock/clock"', "api": "1",
+    "capabilities": '["add-indicator"]', "description": '"A clock"',
+    "supersedes-tray-item": '[{id = "x", title = "y"}]', "settings": '{schema = "org.example.clock", row = []}',
+}
+TOML_KEYS = sorted(tuna._TOP_KEYS | tuna._TRAY_KEYS) + ["schema", "row", "surprise", '""', '"a b"']
+TOML_SCALARS = [
+    "0", "1", "-1", "1.5", "nan", "inf", "true", "false", '""', '"x"', "'../x'", '"\\u0000"',
+    '"org.example.Clock"', '"org.example.Clock/clock"', '"add-indicator"', "2020-01-01", "12:00:00",
+    "2020-01-01T12:00:00Z", "2020-02-31", "9" * 5000, "0x" + "f" * 5000, "", "[", "}",
+]
+
+
+def rand_toml_value(rng, depth=0):
+    kind = rng.random()
+    if depth > 3 or kind < 0.6:
+        return rng.choice(TOML_SCALARS)
+    if kind < 0.8:
+        return "[" + ", ".join(rand_toml_value(rng, depth + 1) for _ in range(rng.randint(0, 3))) + "]"
+    return "{" + ", ".join(f"{rng.choice(TOML_KEYS)} = {rand_toml_value(rng, depth + 1)}"
+                           for _ in range(rng.randint(0, 3))) + "}"
+
+
+def deep_toml_value(kind, depth):
+    if kind == "array":
+        return "[" * depth + "]" * depth
+    return "{a = " * depth + "1" + "}" * depth
+
+
+def rand_manifest(rng):
+    """A valid manifest with a few keys changed, so checks past the first are reached."""
+    keys = dict(MANIFEST)
+    for _ in range(rng.randint(0, 3)):
+        key = rng.choice(TOML_KEYS)
+        if rng.random() < 0.2:
+            keys.pop(key, None)
+        else:
+            keys[key] = rand_toml_value(rng)
+    lines = [f"{k} = {v}" for k, v in keys.items()]
+    if rng.random() < 0.3:
+        header = rng.choice(["[{}]", "[[{}]]", "[{}.a]"]).format(rng.choice(TOML_KEYS))
+        lines += [header, f"{rng.choice(TOML_KEYS)} = {rand_toml_value(rng)}"]
+    return "\n".join(lines)
 
 
 warnings.simplefilter("ignore", UserWarning)  # duplicate member names are intended
@@ -141,6 +185,51 @@ class FuzzSafeMember(unittest.TestCase):
         for n in ["../x", "a/../b", "/abs", "\\abs", "C:/x", "C:x", "a\\..\\b", ".."]:
             self.assertFalse(_safe_member(n), n)
         self.assertTrue(_safe_member("a/b.js"))
+
+
+class FuzzManifest(unittest.TestCase):
+    def check(self, text, user=True):
+        try:
+            r = tuna.parse_manifest(text, user=user)
+        except InstallError:
+            return None
+        except Exception as e:  # noqa: BLE001
+            self.fail(f"parse_manifest({text[:300]!r}) raised {type(e).__name__}: {e}")
+        self.assertIsInstance(r, tuna.Manifest)
+        return r
+
+    def test_random_text(self):
+        rng = random.Random(6)
+        fragments = TOML_KEYS + TOML_SCALARS + [" = ", "\n", ".", "[[", "]]", "{", "]", ",", "#", '"""', "\\"]
+        for _ in range(ITERATIONS):
+            self.check("".join(rng.choice(fragments) if rng.random() < 0.8 else rand_text(rng, maxlen=6)
+                               for _ in range(rng.randint(0, 12))), rng.random() < 0.5)
+
+    def test_mutated_valid_manifest(self):
+        rng = random.Random(7)
+        accepted = sum(self.check(rand_manifest(rng), rng.random() < 0.5) is not None
+                       for _ in range(ITERATIONS))
+        # Both outcomes must occur, or the generator has stopped reaching the checks.
+        self.assertGreater(accepted, 0)
+        self.assertLess(accepted, ITERATIONS)
+
+    def test_wrong_type_for_each_key(self):
+        for key in sorted(tuna._TOP_KEYS):
+            for value in TOML_SCALARS + ["[]", "[1]", "[[]]", "{}", "{a = 1}"]:
+                with self.subTest(key=key, value=value[:20]):
+                    self.check("\n".join(f"{k} = {v}" for k, v in {**MANIFEST, key: value}.items()))
+
+    def test_deep_nesting(self):
+        for key in sorted(tuna._TOP_KEYS):
+            for kind in ("array", "table"):
+                for depth in (10, 200, 5000):
+                    with self.subTest(key=key, kind=kind, depth=depth):
+                        keys = {**MANIFEST, key: deep_toml_value(kind, depth)}
+                        self.check("\n".join(f"{k} = {v}" for k, v in keys.items()))
+            with self.subTest(key=key, kind="dotted"):
+                keys = {k: v for k, v in MANIFEST.items() if k != key}
+                keys[key + ".a" * 5000] = "1"
+                self.check("\n".join(f"{k} = {v}" for k, v in keys.items()))
 
 
 if __name__ == "__main__":
