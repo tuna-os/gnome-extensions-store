@@ -104,7 +104,7 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
     if unknown:
         raise InstallError(f"The manifest has keys Tuna doesn't know: {', '.join(sorted(unknown))}.")
     ext_id = d.get("id")
-    if not isinstance(ext_id, str) or not ID_RE.match(ext_id):
+    if not isinstance(ext_id, str) or not ID_RE.fullmatch(ext_id):
         raise InstallError("The manifest has no valid id (a reverse-DNS name such as org.example.Clock).")
     for key in ("name", "exec"):
         if not isinstance(d.get(key), str) or not d[key].strip():
@@ -239,7 +239,7 @@ def install_package(zip_path: str | Path, *, expect_id: str | None = None) -> In
 
 def remove_files(ext_id: str) -> None:
     """Delete a user-installed extension (never a system one)."""
-    if not ID_RE.match(ext_id):
+    if not ID_RE.fullmatch(ext_id):
         raise InstallError("Not a valid extension id.")
     base = user_dir()
     folder = base / ext_id
