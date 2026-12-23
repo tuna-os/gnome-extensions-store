@@ -79,6 +79,16 @@ class Manifests(TunaCase):
         with self.assertRaisesRegex(InstallError, "nested too deeply"):
             tuna.parse_manifest("x = " + "[" * 5000 + "]" * 5000)
 
+    def test_rejects_id_with_trailing_newline(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        # The id and exec agree, so only the id check can refuse this one.
+        text = MANIFEST.replace("org.example.Clock", r"org.example.Clock\n")
+        with self.assertRaisesRegex(InstallError, "no valid id"):
+            tuna.parse_manifest(text)
+        with self.assertRaisesRegex(InstallError, "Not a valid extension id"):
+            tuna.remove_files("org.example.Clock\n")
+
     def test_system_manifest_may_use_absolute_exec(self):
         from extstore import tuna
         m = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"'),
