@@ -11,11 +11,12 @@ import unittest
 import warnings
 import zipfile
 from pathlib import Path, PurePosixPath
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from extstore import links, review, tuna
-from extstore.installer import InstallError, Inspected, _safe_member, inspect_zip
+from extstore import links, paths, review, tuna
+from extstore.installer import InstallError, Inspected, _safe_member, inspect_zip, install_zip
 
 ITERATIONS = 2000
 ALPHABET = (
@@ -138,8 +139,20 @@ class Base(unittest.TestCase):
             try:
                 r = inspect_zip(p)
             except InstallError:
-                return
-            self.assertIsInstance(r, Inspected, data)
+                r = None
+            else:
+                self.assertIsInstance(r, Inspected, data)
+            env = {"XDG_DATA_HOME": os.path.join(d, "data"), "EXTSTORE_SHELL_DATA_HOME": os.path.join(d, "data")}
+            with mock.patch.dict(os.environ, env):
+                try:
+                    install_zip(p)
+                except InstallError:
+                    pass
+                except Exception as e:  # noqa: BLE001
+                    self.fail(f"install_zip({data!r}) raised {type(e).__name__}: {e}")
+                base = paths.user_extensions_dir()
+                if base.is_dir():
+                    self.assertEqual([x.name for x in base.glob(".extstore-*")], [], data)
 
 
 class FuzzLinks(unittest.TestCase):
@@ -220,6 +233,24 @@ class FuzzZip(Base):
             except (ValueError, zipfile.BadZipFile):
                 continue
             self.inspect(data)
+
+
+    def test_damaged_member_data(self):
+        rng = random.Random(8)
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("metadata.json", META)
+                zf.writestr("extension.js", "x" * 100, compress_type=method)
+            valid = buf.getvalue()
+            # Damage only extension.js, so inspect_zip still accepts the archive.
+            start = valid.index(b"extension.js") + len("extension.js")
+            end = valid.index(b"PK\x01\x02")
+            for _ in range(ITERATIONS // 20):
+                b = bytearray(valid)
+                for _ in range(rng.randint(1, 4)):
+                    b[rng.randrange(start, end)] = rng.getrandbits(8)
+                self.inspect(bytes(b))
 
 
 class FuzzSafeMember(unittest.TestCase):
