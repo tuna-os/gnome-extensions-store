@@ -59,65 +59,125 @@ def _abs(base: str, u: str) -> str:
     return urllib.parse.urljoin(base, u) if u else ""
 
 
+def _str(v) -> str:
+    if not isinstance(v, (str, int, float)):
+        return ""
+    try:
+        return str(v)
+    except ValueError:  # an integer too long to print
+        return ""
+
+
+def _url(v) -> str:
+    """v if it's a string that parses as a URL, else ""."""
+    if not isinstance(v, str):
+        return ""
+    try:
+        urllib.parse.urlsplit(v)
+    except ValueError:  # e.g. an unclosed "[" in the host
+        return ""
+    return v
+
+
+def _list(v) -> list:
+    return v if isinstance(v, list) else []
+
+
+def _dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _strs(v) -> list[str]:
+    return [_str(x) for x in _list(v) if _str(x)]
+
+
+def _clean_entry(e) -> dict:
+    """An entry with every field of the type expected; other values are emptied."""
+    e = _dict(e)
+    src, review = _dict(e.get("source")), _dict(e.get("review"))
+    downloads = _dict(e.get("ego")).get("downloads")
+    text = ("uuid", "name", "summary", "description", "author", "license", "origin", "platform")
+    return {
+        **{k: _str(e.get(k)) for k in text},
+        "homepage": _url(e.get("homepage")),
+        "icon": _url(e.get("icon")),
+        "bundled": bool(e.get("bundled")),
+        "categories": _strs(e.get("categories")),
+        "capabilities": _strs(e.get("capabilities")),
+        "source": {"git": _url(src.get("git")), "subdir": _str(src.get("subdir"))},
+        "review": {k: _str(review.get(k)) for k in ("status", "by")},
+        "ego": {"downloads": downloads if isinstance(downloads, int) else 0},
+        "screenshots": [{"url": _url(s.get("url")), "caption": _str(s.get("caption"))}
+                        for s in map(_dict, _list(e.get("screenshots")))],
+        "releases": [{**{k: _str(r.get(k)) for k in ("version", "sha256", "commit", "arch")},
+                      "download": _url(r.get("download")),
+                      "shell_versions": _strs(r.get("shell_versions")),
+                      "ego_version_pk": r["ego_version_pk"] if isinstance(r.get("ego_version_pk"), int) else None}
+                     for r in _list(e.get("releases")) if isinstance(r, dict)],
+    }
+
+
 def parse(data: dict, url: str, name: str = "") -> Catalog:
     if not isinstance(data, dict) or data.get("format") != 1:
         raise CatalogError(f"{url} isn't a GNOME Extensions Store catalog (format 1).")
-    cat = Catalog(name=str(data.get("name") or name or url), url=url,
-                  submit_url=str(data.get("submit_url", "")))
-    for e in data.get("extensions", []):
-        if not isinstance(e, dict) or not e.get("uuid") or not e.get("name"):
+    entries = data.get("extensions", [])
+    if not isinstance(entries, list):
+        raise CatalogError(f"{url} has no list of extensions.")
+    cat = Catalog(name=_str(data.get("name")) or name or url, url=url,
+                  submit_url=_url(data.get("submit_url")))
+    for e in map(_clean_entry, entries):
+        if not e["uuid"] or not e["name"]:
             continue
-        if e.get("origin") == "ego":
+        if e["origin"] == "ego":
             # A copy of an extensions.gnome.org listing, so curated sections
             # can mix EGO extensions with the catalog's own. Installed from
             # EGO through GNOME Shell, never from this catalog.
             cat.listings.append(ego_mod.listing_from_entry(e))
             continue
-        review = e.get("review") or {}
-        bundled = e.get("platform") == "tuna" and bool(e.get("bundled"))
-        reviewed = review.get("status") == "reviewed"
+        review = e["review"]
+        bundled = e["platform"] == "tuna" and e["bundled"]
+        reviewed = review["status"] == "reviewed"
         rels = []
-        for r in e.get("releases", []):
-            if not isinstance(r, dict) or not r.get("download") or not r.get("sha256"):
+        for r in e["releases"]:
+            if not r["download"] or not r["sha256"]:
                 continue  # a release without a checksum is never offered
             rels.append(Release(
-                version=str(r.get("version", "")),
-                shell_versions=[str(v) for v in r.get("shell_versions", [])],
+                version=r["version"],
+                shell_versions=r["shell_versions"],
                 download=_abs(url, r["download"]),
-                sha256=str(r["sha256"]),
-                commit=str(r.get("commit", "")),
-                arch=str(r.get("arch", "")),
+                sha256=r["sha256"],
+                commit=r["commit"],
+                arch=r["arch"],
             ))
-        src = e.get("source") or {}
+        src = e["source"]
         cat.listings.append(Listing(
-            uuid=str(e["uuid"]),
-            name=str(e["name"]),
-            summary=str(e.get("summary", "")),
-            description=str(e.get("description", "")),
-            author=str(e.get("author", "")),
-            homepage=str(e.get("homepage", "") or src.get("git", "")),
-            license=str(e.get("license", "")),
-            icon=_abs(url, e.get("icon", "")),
-            screenshots=[Screenshot(_abs(url, s.get("url", "")), str(s.get("caption", "")))
-                         for s in e.get("screenshots", []) if isinstance(s, dict) and s.get("url")],
+            uuid=e["uuid"],
+            name=e["name"],
+            summary=e["summary"],
+            description=e["description"],
+            author=e["author"],
+            homepage=e["homepage"] or src["git"],
+            license=e["license"],
+            icon=_abs(url, e["icon"]),
+            screenshots=[Screenshot(_abs(url, s["url"]), s["caption"]) for s in e["screenshots"] if s["url"]],
             releases=rels,
-            categories=[str(c) for c in e.get("categories", [])],
+            categories=e["categories"],
             trust=Trust.SYSTEM if bundled else Trust.CATALOG if reviewed else Trust.UNREVIEWED,
             bundled=bundled,
-            platform="tuna" if e.get("platform") == "tuna" else "gnome",
-            capabilities=[str(c) for c in e.get("capabilities", [])] if e.get("platform") == "tuna" else [],
+            platform="tuna" if e["platform"] == "tuna" else "gnome",
+            capabilities=e["capabilities"] if e["platform"] == "tuna" else [],
             source_kind="catalog",
             source_name=cat.name,
-            git_url=str(src.get("git", "")),
-            git_subdir=str(src.get("subdir", "")),
-            reviewed_by=str(review.get("by", "")) if reviewed else "",
+            git_url=src["git"],
+            git_subdir=src["subdir"],
+            reviewed_by=review["by"] if reviewed else "",
         ))
-    for s in data.get("sections", []):
-        if isinstance(s, dict) and s.get("title"):
+    for s in _list(data.get("sections")):
+        if isinstance(s, dict) and (title := _str(s.get("title"))):
             cat.sections.append(Section(
-                id=str(s.get("id", s["title"])), title=str(s["title"]),
-                uuids=[str(u) for u in s.get("uuids", [])],
-                style=str(s.get("style", "grid")), subtitle=str(s.get("subtitle", "")),
+                id=_str(s.get("id")) or title, title=title,
+                uuids=_strs(s.get("uuids")),
+                style=_str(s.get("style")) or "grid", subtitle=_str(s.get("subtitle")),
             ))
     return cat
 
@@ -126,6 +186,6 @@ def load(url: str, name: str = "", *, max_age: int = 3600) -> Catalog:
     try:
         raw = net.fetch_cached(url, max_age=max_age)
         data = json.loads(raw)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:  # RecursionError: nested too deeply
         raise CatalogError(f"{url} isn't valid JSON.") from e
     return parse(data, url, name)

@@ -11,10 +11,13 @@ import unittest
 import warnings
 import zipfile
 from pathlib import PurePosixPath
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from extstore import links, tuna
+from extstore.model import version_key
+from extstore.sources import catalog, ego
 from extstore.installer import InstallError, Inspected, _safe_member, inspect_zip
 
 ITERATIONS = 2000
@@ -94,6 +97,48 @@ def rand_manifest(rng):
         header = rng.choice(["[{}]", "[[{}]]", "[{}.a]"]).format(rng.choice(TOML_KEYS))
         lines += [header, f"{rng.choice(TOML_KEYS)} = {rand_toml_value(rng)}"]
     return "\n".join(lines)
+
+CATALOG_URL = "https://x/index.json"
+JSON_SCALARS = [
+    None, True, False, 0, -1, 1.5, float("inf"), float("nan"), 10 ** 5000, "", "x", "1", "http://[",
+    "https://x/a.zip", "ego", "tuna", "reviewed",
+]
+CATALOG_KEYS = [
+    "uuid", "name", "summary", "description", "author", "homepage", "license", "icon", "origin",
+    "platform", "bundled", "source", "git", "subdir", "review", "status", "by", "ego", "downloads",
+    "releases", "version", "download", "sha256", "commit", "arch", "shell_versions",
+    "ego_version_pk", "screenshots", "url", "caption", "categories", "capabilities",
+]
+RELEASE = {"version": "1", "download": "a.zip", "sha256": "ab", "shell_versions": ["48"], "ego_version_pk": 1}
+ENTRY = {
+    "uuid": "a@b.c", "name": "A", "icon": "i.png", "source": {"git": "https://x/a"},
+    "review": {"status": "reviewed", "by": "r"}, "ego": {"downloads": 1}, "releases": [RELEASE],
+    "screenshots": [{"url": "s.png", "caption": "c"}], "categories": ["Panel"],
+}
+SECTION = {"id": "s", "title": "S", "uuids": ["a@b.c"]}
+
+
+def rand_json(rng, depth=0):
+    kind = rng.random()
+    if depth > 3 or kind < 0.6:
+        return rng.choice(JSON_SCALARS)
+    if kind < 0.8:
+        return [rand_json(rng, depth + 1) for _ in range(rng.randint(0, 3))]
+    return {rng.choice(CATALOG_KEYS): rand_json(rng, depth + 1) for _ in range(rng.randint(0, 3))}
+
+
+def mutate(rng, value):
+    """A copy of a valid value with some parts, at any depth, replaced."""
+    if rng.random() < 0.08:
+        return rand_json(rng)
+    if isinstance(value, dict):
+        out = {k: mutate(rng, v) for k, v in value.items()}
+        if rng.random() < 0.3:
+            out[rng.choice(CATALOG_KEYS)] = rand_json(rng)
+        return out
+    if isinstance(value, list):
+        return [mutate(rng, v) for v in value]
+    return value
 
 
 warnings.simplefilter("ignore", UserWarning)  # duplicate member names are intended
@@ -230,6 +275,87 @@ class FuzzManifest(unittest.TestCase):
                 keys = {k: v for k, v in MANIFEST.items() if k != key}
                 keys[key + ".a" * 5000] = "1"
                 self.check("\n".join(f"{k} = {v}" for k, v in keys.items()))
+
+
+class FuzzCatalog(unittest.TestCase):
+    def parse(self, **fields):
+        return catalog.parse({"format": 1, **fields}, CATALOG_URL)
+
+    def check_types(self, cat):
+        """What the store and the UI rely on."""
+        for l in cat.listings:
+            for value in (l.uuid, l.name, l.summary, l.description, l.author, l.homepage, l.license,
+                          l.icon, l.git_url, l.git_subdir, l.reviewed_by, *l.categories, *l.capabilities):
+                self.assertIsInstance(value, str)
+            self.assertIsInstance(l.popularity, int)
+            for r in l.releases:
+                version_key(r.version)
+                for value in (r.download, r.sha256, r.commit, r.arch, *r.shell_versions):
+                    self.assertIsInstance(value, str)
+            l.release_for("48")
+            l.supported_shells()
+            ego.newest_upload(l)
+        for sec in cat.sections:
+            for value in (sec.id, sec.title, sec.style, sec.subtitle, *sec.uuids):
+                self.assertIsInstance(value, str)
+
+    def test_extensions_not_a_list(self):
+        for bad in (None, 5, "x", {}):
+            with self.subTest(bad=bad), self.assertRaises(catalog.CatalogError):
+                self.parse(extensions=bad)
+
+    def test_bad_nested_fields(self):
+        for origin in ("", "ego"):
+            for key, bad in [("releases", None), ("source", "x"), ("review", "yes"), ("ego", "x"),
+                             ("screenshots", 5), ("categories", 5), ("icon", 5), ("icon", "http://[")]:
+                with self.subTest(origin=origin, key=key, bad=bad):
+                    cat = self.parse(extensions=[{**ENTRY, "origin": origin, key: bad}])
+                    self.assertEqual([l.uuid for l in cat.listings], ["a@b.c"])
+                    self.check_types(cat)
+
+    def test_bad_release_is_skipped(self):
+        for key, bad in [("download", 5), ("download", "http://["), ("sha256", [1])]:
+            with self.subTest(key=key, bad=bad):
+                rels = [{**RELEASE, key: bad}, {**RELEASE, "version": "2"}]
+                cat = self.parse(extensions=[{**ENTRY, "releases": rels}])
+                self.assertEqual([r.version for r in cat.listings[0].releases], ["2"])
+
+    def test_bad_entry_is_skipped(self):
+        for bad in (None, "x", {**ENTRY, "uuid": ["a"]}, {**ENTRY, "name": {}}):
+            with self.subTest(bad=bad):
+                self.assertEqual(len(self.parse(extensions=[bad, ENTRY]).listings), 1)
+
+    def test_bad_sections(self):
+        self.assertEqual(self.parse(sections=5).sections, [])
+        cat = self.parse(sections=[5, {**SECTION, "title": []}, {**SECTION, "uuids": 5}])
+        self.assertEqual([s.uuids for s in cat.sections], [[]])
+
+    def test_load_deeply_nested_json(self):
+        with mock.patch.object(catalog.net, "fetch_cached", return_value=b"[" * 100000):
+            with self.assertRaises(catalog.CatalogError):
+                catalog.load(CATALOG_URL)
+
+    def test_parse_only_raises_catalogerror(self):
+        rng = random.Random(8)
+        listings = rejected = 0
+        for _ in range(ITERATIONS):
+            entries = [{**ENTRY, "origin": rng.choice(["", "ego"]), "platform": rng.choice(["", "tuna"])}]
+            data = mutate(rng, {"format": 1, "name": "c", "extensions": entries, "sections": [SECTION]})
+            if isinstance(data, dict) and rng.random() < 0.9:
+                data["format"] = 1
+            try:
+                cat = catalog.parse(data, CATALOG_URL)
+            except catalog.CatalogError:
+                rejected += 1
+                continue
+            except Exception as e:  # noqa: BLE001
+                self.fail(f"parse() raised {type(e).__name__}: {e}")
+            self.assertIsInstance(cat, catalog.Catalog)
+            self.check_types(cat)
+            listings += len(cat.listings)
+        # Both outcomes must occur, or the generator has stopped reaching the checks.
+        self.assertGreater(listings, 0)
+        self.assertGreater(rejected, 0)
 
 
 if __name__ == "__main__":
