@@ -10,12 +10,12 @@ import tempfile
 import unittest
 import warnings
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from extstore import links, paths, tuna
+from extstore import links, paths, review, tuna
 from extstore.installer import InstallError, Inspected, _safe_member, inspect_zip, install_zip
 
 ITERATIONS = 2000
@@ -97,6 +97,36 @@ def rand_manifest(rng):
     return "\n".join(lines)
 
 
+META_KEYS = ["uuid", "name", "description", "shell-version", "url", "version"]
+JSON_SCALARS = [
+    "null", "true", "false", "0", "1", "-1.5", "1e999", "NaN", '""', '"x"', '"a@b.c"', '"3.38"', '"45"',
+    '"\\u0000"', '"\\ud800"', "9" * 5000,
+]
+
+
+def rand_json_value(rng, depth=0):
+    kind = rng.random()
+    if depth > 3 or kind < 0.6:
+        return rng.choice(JSON_SCALARS)
+    if kind < 0.8:
+        return "[" + ", ".join(rand_json_value(rng, depth + 1) for _ in range(rng.randint(0, 3))) + "]"
+    return "{" + ", ".join(f'"{rng.choice(META_KEYS)}": {rand_json_value(rng, depth + 1)}'
+                           for _ in range(rng.randint(0, 3))) + "}"
+
+
+def rand_metadata(rng):
+    """Random bytes, any JSON value, or a valid object with a few keys changed."""
+    kind = rng.random()
+    if kind < 0.1:
+        return bytes(rng.getrandbits(8) for _ in range(rng.randint(0, 60)))
+    if kind < 0.3:
+        return rand_json_value(rng).encode()
+    keys = {k: json.dumps(v) for k, v in json.loads(META).items()}
+    for _ in range(rng.randint(0, 3)):
+        keys[rng.choice(META_KEYS)] = rand_json_value(rng)
+    return ("{" + ", ".join(f'"{k}": {v}' for k, v in keys.items()) + "}").encode()
+
+
 warnings.simplefilter("ignore", UserWarning)  # duplicate member names are intended
 
 
@@ -137,6 +167,34 @@ class FuzzLinks(unittest.TestCase):
             except Exception as e:  # noqa: BLE001
                 self.fail(f"parse({s!r}) raised {type(e).__name__}: {e}")
             self.assertIsInstance(r, links.LinkAction)
+
+
+class FuzzReview(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+
+    def check(self, data):
+        (self.root / "metadata.json").write_bytes(data)
+        try:
+            rep = review.check_tree(self.root)
+        except Exception as e:  # noqa: BLE001
+            self.fail(f"check_tree({data[:200]!r}) raised {type(e).__name__}: {e}")
+        self.assertIsInstance(rep.metadata, dict, data[:200])
+        rep.to_json()
+        rep.to_markdown()
+
+    def test_random_metadata(self):
+        rng = random.Random(5)
+        for _ in range(ITERATIONS):
+            self.check(rand_metadata(rng))
+
+    def test_deep_nesting(self):
+        for depth in (10, 1000, 100_000):
+            for value in ("[" * depth + "]" * depth, '{"a": ' * depth + "1" + "}" * depth):
+                for text in (value, *(f'{{"{k}": {value}}}' for k in META_KEYS)):
+                    self.check(text.encode())
 
 
 class FuzzZip(Base):
