@@ -233,6 +233,16 @@ class TestReview(Env):
             self.assertIn(c, codes)
         self.assertFalse(rep.passed)
 
+    def test_non_object_metadata(self):
+        from extstore import review
+        for text in ('[]', '"x"', 'null', '1'):
+            with self.subTest(text=text):
+                (self.tmp / "metadata.json").write_text(text)
+                rep = review.check_tree(self.tmp)
+                self.assertFalse(rep.passed)
+                self.assertEqual([f.code for f in rep.findings], ["bad-metadata"])
+                self.assertEqual(rep.metadata, {})
+
     def test_separate_gjs_program_may_use_gtk(self):
         from extstore import review
         ext = self.tmp / "ext"

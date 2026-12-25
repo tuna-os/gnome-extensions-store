@@ -105,8 +105,11 @@ def check_tree(root: Path) -> Report:
         return Report(out, meta)
     try:
         meta = json.loads(mp.read_text())
-    except ValueError:
+    except (ValueError, RecursionError):
         add(ERROR, "bad-metadata", "metadata.json isn't valid JSON.", "metadata.json")
+        return Report(out, {})
+    if not isinstance(meta, dict):
+        add(ERROR, "bad-metadata", "metadata.json must be a JSON object.", "metadata.json")
         return Report(out, {})
 
     # --- metadata -----------------------------------------------------------
