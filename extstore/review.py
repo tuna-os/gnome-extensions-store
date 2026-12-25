@@ -27,6 +27,9 @@ PREFS_ONLY = ("gi://Gtk", "gi://Adw", "gi://Gdk", "imports.gi.Gtk", "imports.gi.
 LEGACY = (r"\bimports\.(gi|ui|misc|lang|mainloop|byteArray)\b", r"\bExtensionUtils\.getCurrentExtension\b")
 DEPRECATED = (r"\bimports\.lang\b", r"\bimports\.mainloop\b", r"\bimports\.byteArray\b", r"\bLang\.Class\b")
 BINARY_EXT = {".so", ".dll", ".exe", ".bin", ".node", ".AppImage", ".jar", ".pyc"}
+# Real metadata is a few levels deep. Far deeper values make the indented JSON
+# report, which grows with the square of the depth, use up all memory.
+MAX_DEPTH = 32
 TEXT_EXT = {".js", ".mjs", ".json", ".css", ".xml", ".po", ".md", ".txt", ".ui", ".svg", ".sh", ".py"}
 
 
@@ -93,6 +96,17 @@ def _major(v: str) -> int:
         return 0
 
 
+def _too_deep(value) -> bool:
+    todo = [(value, 1)]
+    while todo:
+        cur, depth = todo.pop()
+        if isinstance(cur, (dict, list)):
+            if depth > MAX_DEPTH:
+                return True
+            todo.extend((v, depth + 1) for v in (cur.values() if isinstance(cur, dict) else cur))
+    return False
+
+
 def check_tree(root: Path) -> Report:
     root = Path(root)
     out: list[Finding] = []
@@ -110,6 +124,9 @@ def check_tree(root: Path) -> Report:
         return Report(out, {})
     if not isinstance(meta, dict):
         add(ERROR, "bad-metadata", "metadata.json must be a JSON object.", "metadata.json")
+        return Report(out, {})
+    if _too_deep(meta):
+        add(ERROR, "bad-metadata", "metadata.json is nested too deeply.", "metadata.json")
         return Report(out, {})
 
     # --- metadata -----------------------------------------------------------

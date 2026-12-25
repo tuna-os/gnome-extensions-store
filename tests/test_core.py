@@ -243,6 +243,16 @@ class TestReview(Env):
                 self.assertEqual([f.code for f in rep.findings], ["bad-metadata"])
                 self.assertEqual(rep.metadata, {})
 
+    def test_deeply_nested_metadata(self):
+        # The indented report grows with the square of the depth.
+        from extstore import review
+        for text in ('{"uuid": ' + "[" * 100 + "]" * 100 + "}", '{"a": ' * 100 + "1" + "}" * 100):
+            with self.subTest(text=text[:20]):
+                (self.tmp / "metadata.json").write_text(text)
+                rep = review.check_tree(self.tmp)
+                self.assertEqual([f.code for f in rep.findings], ["bad-metadata"])
+                self.assertEqual(rep.metadata, {})
+
     def test_separate_gjs_program_may_use_gtk(self):
         from extstore import review
         ext = self.tmp / "ext"
