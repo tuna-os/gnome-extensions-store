@@ -250,10 +250,12 @@ def _release_zip(gref: GitRef, tag: str, name: str, url: str, commit: str, sha25
                         target.write_bytes(zf.read(info))
         f.source_tree = tree
         f.work_dir = tree
-    except installer.InstallError:
+    except (installer.InstallError, *installer.UNPACK_ERRORS) as e:
         shutil.rmtree(tree, ignore_errors=True)
         os.unlink(path)
-        raise
+        if isinstance(e, installer.InstallError):
+            raise
+        raise installer.InstallError(f"The archive can't be unpacked: {e}") from e
     return f
 
 

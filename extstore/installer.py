@@ -21,6 +21,7 @@ never applies.
 from __future__ import annotations
 
 import json
+import lzma
 import os
 import shutil
 import stat
@@ -37,6 +38,17 @@ from .model import UUID_RE, shell_matches
 
 MAX_FILES = 5000
 MAX_UNPACKED = 200 * 1024 * 1024
+# What zipfile and the file writes can raise while members are unpacked.
+UNPACK_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, OSError,
+    RuntimeError, NotImplementedError, ValueError,
+)
+try:
+    from compression.zstd import ZstdError
+except ImportError:  # Python < 3.14, or built without zstd
+    pass
+else:
+    UNPACK_ERRORS += (ZstdError,)
 PACK_SKIP = {
     ".git", ".github", ".gitlab", ".gitlab-ci.yml", ".gitignore", ".gitmodules",
     "node_modules", ".vscode", ".idea", "__pycache__", ".eslintrc.yml",
@@ -126,7 +138,7 @@ def inspect_zip(path: str | Path) -> Inspected:
             meta = json.loads(zf.read(meta_name).decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
             raise InstallError("metadata.json isn't valid JSON.") from e
-        except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError) as e:
+        except UNPACK_ERRORS as e:
             raise InstallError("metadata.json can't be read from this archive.") from e
         meta = validate_metadata(meta)
         files = [n[len(prefix):] for n in names if n.startswith(prefix) and not n.endswith("/")]
@@ -136,25 +148,28 @@ def inspect_zip(path: str | Path) -> Inspected:
 
 
 def _extract(zip_path: Path, insp: Inspected, dest: Path) -> None:
-    with zipfile.ZipFile(zip_path) as zf:
-        for info in zf.infolist():
-            if not info.filename.startswith(insp.prefix) or info.is_dir():
-                continue
-            rel = info.filename[len(insp.prefix):]
-            if not rel:
-                continue
-            target = dest / rel
-            if dest.resolve() not in target.resolve().parents:
-                raise InstallError(f"The archive has an unsafe path: {info.filename}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(target, "wb") as out:
-                head = src.read(2)
-                out.write(head)
-                shutil.copyfileobj(src, out)
-            # Scripts the extension starts as their own process (a "#!" file
-            # marked executable in the zip) stay runnable; nothing else does.
-            runnable = head == b"#!" and (info.external_attr >> 16) & 0o111
-            os.chmod(target, 0o755 if runnable else 0o644)
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for info in zf.infolist():
+                if not info.filename.startswith(insp.prefix) or info.is_dir():
+                    continue
+                rel = info.filename[len(insp.prefix):]
+                if not rel:
+                    continue
+                target = dest / rel
+                if dest.resolve() not in target.resolve().parents:
+                    raise InstallError(f"The archive has an unsafe path: {info.filename}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(target, "wb") as out:
+                    head = src.read(2)
+                    out.write(head)
+                    shutil.copyfileobj(src, out)
+                # Scripts the extension starts as their own process (a "#!" file
+                # marked executable in the zip) stay runnable; nothing else does.
+                runnable = head == b"#!" and (info.external_attr >> 16) & 0o111
+                os.chmod(target, 0o755 if runnable else 0o644)
+    except UNPACK_ERRORS as e:
+        raise InstallError(f"The archive can't be unpacked: {e}") from e
 
 
 def compile_schemas(ext_dir: Path) -> str | None:

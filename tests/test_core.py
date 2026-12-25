@@ -200,6 +200,41 @@ class TestInstaller(Env):
         with self.assertRaises(installer.InstallError):
             installer.install_zip(z, expect_uuid="other@x.y")
 
+    def broken_zips(self):
+        """Archives that pass inspect_zip but fail while unpacking."""
+        meta = (FIXTURE / "metadata.json").read_text()
+        crc = self.tmp / "crc.zip"
+        with zipfile.ZipFile(crc, "w") as zf:
+            zf.writestr("metadata.json", meta)
+            zf.writestr("extension.js", "original")
+        crc.write_bytes(crc.read_bytes().replace(b"original", b"tampered"))
+        clash = self.tmp / "clash.zip"
+        with zipfile.ZipFile(clash, "w") as zf:
+            for name, data in (("metadata.json", meta), ("extension.js", "x"), ("a", "x"), ("a/b", "x")):
+                zf.writestr(name, data)
+        return crc, clash
+
+    def test_broken_member_raises_install_error(self):
+        from extstore import installer, paths
+        for z in self.broken_zips():
+            with self.subTest(z.name):
+                installer.inspect_zip(z)
+                with self.assertRaises(installer.InstallError):
+                    installer.install_zip(z)
+                self.assertEqual(list(paths.user_extensions_dir().iterdir()), [])
+
+    def test_release_zip_cleans_up_broken_archive(self):
+        from extstore import installer, net, paths
+        from extstore.sources import gitsource
+        gref = gitsource.GitRef(url="https://example.com/x.zip", forge="zip")
+        for z in self.broken_zips():
+            with self.subTest(z.name):
+                with mock.patch.object(net, "download_to_file", return_value=z):
+                    with self.assertRaises(installer.InstallError):
+                        gitsource._release_zip(gref, "", z.name, gref.url, "")
+                self.assertFalse(z.exists())
+                self.assertEqual(list(paths.app_cache_dir().iterdir()), [])
+
     def test_find_root_and_needs_build(self):
         from extstore import installer
         tree = self.tmp / "repo"
