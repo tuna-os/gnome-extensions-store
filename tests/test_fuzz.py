@@ -360,6 +360,32 @@ class FuzzCatalog(unittest.TestCase):
         cat = self.parse(sections=[5, {**SECTION, "title": []}, {**SECTION, "uuids": 5}])
         self.assertEqual([s.uuids for s in cat.sections], [[]])
 
+    def test_falsy_or_bool_identity_is_missing(self):
+        for bad in (False, True, 0):
+            with self.subTest(bad=bad):
+                cat = catalog.parse({"format": 1, "name": bad}, CATALOG_URL, "Configured")
+                self.assertEqual(cat.name, "Configured")
+                for key in ("uuid", "name"):
+                    for origin in ("", "ego"):
+                        entry = {**ENTRY, "origin": origin, key: bad}
+                        self.assertEqual(self.parse(extensions=[entry]).listings, [], (key, origin))
+                self.assertEqual(self.parse(sections=[{**SECTION, "title": bad}]).sections, [])
+                rels = [{**RELEASE, "sha256": bad}]
+                self.assertEqual(self.parse(extensions=[{**ENTRY, "releases": rels}]).listings[0].releases, [])
+
+    def test_bool_is_not_text_or_number(self):
+        rels = [{**RELEASE, "version": False, "shell_versions": [True, "48"], "ego_version_pk": True}]
+        entry = {**ENTRY, "summary": False, "categories": [False, "Panel"], "releases": rels}
+        listing = self.parse(extensions=[entry]).listings[0]
+        self.assertEqual((listing.summary, listing.categories), ("", ["Panel"]))
+        self.assertEqual((listing.releases[0].version, listing.releases[0].shell_versions), ("", ["48"]))
+        listing = self.parse(extensions=[{**entry, "origin": "ego", "ego": {"downloads": True}}]).listings[0]
+        self.assertEqual((listing.popularity, listing.releases[0].ego_version_pk), (0, None))
+
+    def test_zero_version_is_kept(self):
+        rels = [{**RELEASE, "version": 0}]
+        self.assertEqual(self.parse(extensions=[{**ENTRY, "releases": rels}]).listings[0].releases[0].version, "0")
+
     def test_load_deeply_nested_json(self):
         with mock.patch.object(catalog.net, "fetch_cached", return_value=b"[" * 100000):
             with self.assertRaises(catalog.CatalogError):

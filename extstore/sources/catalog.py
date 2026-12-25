@@ -60,12 +60,22 @@ def _abs(base: str, u: str) -> str:
 
 
 def _str(v) -> str:
-    if not isinstance(v, (str, int, float)):
+    """v as text if it's a string or a number, else ""."""
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
         return ""
     try:
         return str(v)
     except ValueError:  # an integer too long to print
         return ""
+
+
+def _only_str(v) -> str:
+    """For what identifies or verifies something: a number doesn't count."""
+    return v if isinstance(v, str) else ""
+
+
+def _int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
 def _url(v) -> str:
@@ -95,10 +105,11 @@ def _clean_entry(e) -> dict:
     """An entry with every field of the type expected; other values are emptied."""
     e = _dict(e)
     src, review = _dict(e.get("source")), _dict(e.get("review"))
-    downloads = _dict(e.get("ego")).get("downloads")
-    text = ("uuid", "name", "summary", "description", "author", "license", "origin", "platform")
+    text = ("summary", "description", "author", "license", "origin", "platform")
     return {
         **{k: _str(e.get(k)) for k in text},
+        "uuid": _only_str(e.get("uuid")),
+        "name": _only_str(e.get("name")),
         "homepage": _url(e.get("homepage")),
         "icon": _url(e.get("icon")),
         "bundled": bool(e.get("bundled")),
@@ -106,13 +117,14 @@ def _clean_entry(e) -> dict:
         "capabilities": _strs(e.get("capabilities")),
         "source": {"git": _url(src.get("git")), "subdir": _str(src.get("subdir"))},
         "review": {k: _str(review.get(k)) for k in ("status", "by")},
-        "ego": {"downloads": downloads if isinstance(downloads, int) else 0},
+        "ego": {"downloads": _int(_dict(e.get("ego")).get("downloads")) or 0},
         "screenshots": [{"url": _url(s.get("url")), "caption": _str(s.get("caption"))}
                         for s in map(_dict, _list(e.get("screenshots")))],
-        "releases": [{**{k: _str(r.get(k)) for k in ("version", "sha256", "commit", "arch")},
+        "releases": [{**{k: _str(r.get(k)) for k in ("version", "commit", "arch")},
+                      "sha256": _only_str(r.get("sha256")),
                       "download": _url(r.get("download")),
                       "shell_versions": _strs(r.get("shell_versions")),
-                      "ego_version_pk": r["ego_version_pk"] if isinstance(r.get("ego_version_pk"), int) else None}
+                      "ego_version_pk": _int(r.get("ego_version_pk"))}
                      for r in _list(e.get("releases")) if isinstance(r, dict)],
     }
 
@@ -123,7 +135,7 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
     entries = data.get("extensions", [])
     if not isinstance(entries, list):
         raise CatalogError(f"{url} has no list of extensions.")
-    cat = Catalog(name=_str(data.get("name")) or name or url, url=url,
+    cat = Catalog(name=_only_str(data.get("name")) or name or url, url=url,
                   submit_url=_url(data.get("submit_url")))
     for e in map(_clean_entry, entries):
         if not e["uuid"] or not e["name"]:
@@ -173,7 +185,7 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
             reviewed_by=review["by"] if reviewed else "",
         ))
     for s in _list(data.get("sections")):
-        if isinstance(s, dict) and (title := _str(s.get("title"))):
+        if isinstance(s, dict) and (title := _only_str(s.get("title"))):
             cat.sections.append(Section(
                 id=_str(s.get("id")) or title, title=title,
                 uuids=_strs(s.get("uuids")),
