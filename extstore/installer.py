@@ -245,7 +245,11 @@ def install_zip(zip_path: str | Path, *, shell_version: str | None = None,
 def find_extension_root(tree: Path, subdir: str = "") -> Path:
     """Find the folder holding a ready-to-run extension in a source tree."""
     root = (tree / subdir) if subdir else tree
-    if subdir and tree.resolve() not in root.resolve().parents and root.resolve() != tree.resolve():
+    try:
+        resolved_tree, resolved_root = tree.resolve(), root.resolve()
+    except (OSError, RuntimeError, ValueError) as e:
+        raise InstallError(f"That folder is invalid: {e}") from e
+    if subdir and resolved_tree not in resolved_root.parents and resolved_root != resolved_tree:
         raise InstallError("That folder is outside the repository.")
     if not root.is_dir():
         raise InstallError(f"There's no folder called {subdir} in the repository.")
