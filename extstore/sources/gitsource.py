@@ -105,7 +105,7 @@ def parse(url: str, ref: str = "", subdir: str = "", sha256: str = "") -> GitRef
     try:
         p = urllib.parse.urlparse(url)
     except ValueError as e:
-        raise SourceError("That isn't a link this app understands.") from e
+        raise SourceError(f"That isn't a link this app understands: {e}") from e
     if p.scheme == "file" and os.environ.get("EXTSTORE_ALLOW_FILE_GIT") == "1":  # tests and demos only
         return GitRef(url=url, forge="git", host="", ref=ref, subdir=subdir)
     if p.scheme not in ("https", "http", "git"):

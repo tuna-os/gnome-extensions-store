@@ -17,8 +17,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from extstore import links, paths, review, tuna
 from extstore.model import version_key
-from extstore.sources import catalog, ego
-from extstore.installer import InstallError, Inspected, _safe_member, inspect_zip, install_zip
+from extstore.sources import catalog, ego, gitsource
+from extstore.installer import (
+    InstallError, Inspected, _safe_member, find_extension_root, inspect_zip, install_zip,
+)
 
 ITERATIONS = 2000
 ALPHABET = (
@@ -26,9 +28,10 @@ ALPHABET = (
     "gnome-extensions-store://install?git=zip=https://http:file:///.zip"
 )
 FRAGMENTS = [
-    "gnome-extensions-store:", "//", "install", "extension", "catalog", "?git=", "&zip=",
+    "gnome-extensions-store:", "//", "install", "extension", "catalog", "?git=", "&zip=", "git+",
     "&sha256=", "&ref=", "&subdir=", "https://", "http://[", "git@", "ssh://", "file://",
-    "..", "/", "\\", "C:", ".zip", "%00", "%2e%2e", "[", "]", "#", "\x00",
+    "..", "/", "\\", "C:", ".zip", "%00", "%2e%2e", "[", "]", "#", "\x00", "/-/", "/tree/",
+    "/src/branch/", "@",
 ]
 
 
@@ -224,6 +227,63 @@ class FuzzLinks(unittest.TestCase):
                     continue
                 except Exception as e:  # noqa: BLE001
                     self.fail(f"parse({s!r}) raised {type(e).__name__}: {e}")
+
+
+class TestGitParseFuzz(unittest.TestCase):
+    def test_parse_only_returns_gitref_or_raises_sourceerror(self):
+        rng = random.Random(12)
+        seeded_urls = [
+            "http://[", "https://github.com/o/r/-/tree/main", "https://codeberg.org/o/r/src/branch/main/%2e%2e",
+            "git+https://gitlab.com/o/r", "https://git.sr.ht/~o/r/tree/main", "https://example.org/o/r",
+            "https://example.org/o/r/tree/main/]@", "https://example.org/a@b.zip", "file:///tmp/ext.zip",
+        ]
+        urls = seeded_urls + [rand_link(rng) for _ in range(ITERATIONS)]
+        accepted = rejected = 0
+        forges = set()
+        for url in urls:
+            ref, subdir = rand_text(rng), rand_text(rng)
+            if url in seeded_urls:
+                sha256 = "a" * 64 if url.endswith(".zip") else ""
+            else:
+                sha256 = "" if rng.random() < 0.8 else rand_text(rng, "0123456789abcdef", 64)
+            try:
+                parsed = gitsource.parse(url, ref=ref, subdir=subdir, sha256=sha256)
+            except gitsource.SourceError:
+                rejected += 1
+                continue
+            except Exception as e:  # noqa: BLE001
+                self.fail(f"gitsource.parse({url!r}) raised {type(e).__name__}: {e}")
+            self.assertIsInstance(parsed, gitsource.GitRef)
+            accepted += 1
+            forges.add(parsed.forge)
+            self.assertIn(parsed.forge, {"github", "gitlab", "gitea", "sourcehut", "git", "zip"})
+            if parsed.sha256:
+                self.assertEqual(parsed.forge, "zip")
+        self.assertGreater(accepted, 0)
+        self.assertGreater(rejected, 0)
+        self.assertEqual(forges, {"github", "gitlab", "gitea", "sourcehut", "git", "zip"})
+
+    def test_find_extension_root_rejects_fuzzed_paths_outside_tree(self):
+        rng = random.Random(13)
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree, outside = base / "tree", base / "outside"
+            tree.mkdir()
+            outside.mkdir()
+            for root in (tree, outside):
+                (root / "metadata.json").write_text(META)
+                (root / "extension.js").write_text("x")
+            subdirs = ["../x", "a/../../b", "", ".", "%2e%2e", "file://"] + [
+                rand_text(rng) for _ in range(ITERATIONS)
+            ]
+            for subdir in subdirs:
+                try:
+                    found = find_extension_root(tree, subdir)
+                except InstallError:
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    self.fail(f"find_extension_root({tree!r}, {subdir!r}) raised {type(e).__name__}: {e}")
+                self.assertIn(tree.resolve(), (found.resolve(), *found.resolve().parents), subdir)
 
 
 class FuzzReview(unittest.TestCase):
