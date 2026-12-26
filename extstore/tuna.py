@@ -29,7 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import paths
-from .installer import InstallError, InstallResult, MAX_FILES, MAX_UNPACKED, _safe_member
+from .installer import (
+    MAX_FILES, MAX_UNPACKED, UNPACK_ERRORS, InstallError, InstallResult, _safe_member,
+)
 
 API_VERSION = 1
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*){2,}$")
@@ -188,9 +190,12 @@ def inspect_package(path: str | Path) -> Inspected:
         if len(tomls) != 1:
             raise InstallError("A Tuna extension package holds exactly one <id>.toml at its top level.")
         try:
-            man = parse_manifest(zf.read(tomls[0]).decode("utf-8"))
+            text = zf.read(tomls[0]).decode("utf-8")
         except UnicodeDecodeError as e:
             raise InstallError("The manifest isn't UTF-8 text.") from e
+        except UNPACK_ERRORS as e:
+            raise InstallError("The manifest can't be read from this archive.") from e
+        man = parse_manifest(text)
         if tomls[0] != f"{man.id}.toml":
             raise InstallError(f"The manifest is named {tomls[0]}, not {man.id}.toml.")
         stray = [n for n in names if n != tomls[0] and not n.startswith(man.id + "/")]
@@ -211,18 +216,21 @@ def install_package(zip_path: str | Path, *, expect_id: str | None = None) -> In
     base.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".extstore-{ext_id}-", dir=base))
     try:
-        with zipfile.ZipFile(zip_path) as zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                target = tmp / info.filename
-                if tmp.resolve() not in target.resolve().parents:
-                    raise InstallError(f"The archive has an unsafe path: {info.filename}")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info) as src, open(target, "wb") as out:
-                    shutil.copyfileobj(src, out)
-                runnable = info.filename == insp.manifest.exec or (info.external_attr >> 16) & 0o111
-                os.chmod(target, 0o755 if runnable else 0o644)
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    target = tmp / info.filename
+                    if tmp.resolve() not in target.resolve().parents:
+                        raise InstallError(f"The archive has an unsafe path: {info.filename}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info) as src, open(target, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    runnable = info.filename == insp.manifest.exec or (info.external_attr >> 16) & 0o111
+                    os.chmod(target, 0o755 if runnable else 0o644)
+        except UNPACK_ERRORS as e:
+            raise InstallError(f"The archive can't be unpacked: {e}") from e
         folder, manifest = base / ext_id, base / f"{ext_id}.toml"
         old = base / f".extstore-old-{ext_id}-{int(time.time())}"
         old.mkdir()
