@@ -213,6 +213,18 @@ class FuzzLinks(unittest.TestCase):
                 self.fail(f"parse({s!r}) raised {type(e).__name__}: {e}")
             self.assertIsInstance(r, links.LinkAction)
 
+    def test_query_url_only_raises_linkerror(self):
+        rng = random.Random(6)
+        for prefix in ("install?zip=", "catalog?url="):
+            for tail in [""] + [rand_link(rng) for _ in range(ITERATIONS)]:
+                s = f"{links.SCHEME}://{prefix}http://[{tail}"
+                try:
+                    links.parse(s)
+                except links.LinkError:
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    self.fail(f"parse({s!r}) raised {type(e).__name__}: {e}")
+
 
 class FuzzReview(unittest.TestCase):
     def setUp(self):

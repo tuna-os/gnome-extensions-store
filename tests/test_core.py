@@ -80,6 +80,13 @@ class TestLinks(unittest.TestCase):
         link = links.make_install_link("https://github.com/a/b", "main")
         self.assertEqual(links.parse(link).ref, "main")
 
+    def test_malformed_query_url(self):
+        from extstore import links
+        for link in ("gnome-extensions-store://install?zip=http://[",
+                     "gnome-extensions-store://catalog?url=http://["):
+            with self.subTest(link=link), self.assertRaises(links.LinkError):
+                links.parse(link)
+
     def test_zip_link_checksum(self):
         from extstore import links
         sha = "AB" * 32
