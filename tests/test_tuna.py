@@ -127,6 +127,32 @@ class Packages(TunaCase):
         with self.assertRaises(InstallError):
             tuna.install_package(self.package(), expect_id="org.example.Other")
 
+    def damage(self, z, original):
+        """Overwrite a stored member's bytes, leaving its CRC stale."""
+        data = z.read_bytes()
+        self.assertIn(original, data)
+        z.write_bytes(data.replace(original, b"X" * len(original), 1))
+        return z
+
+    def test_damaged_manifest(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        z = self.damage(self.package(), b'name = "Clock"')
+        for call in (tuna.inspect_package, tuna.install_package):
+            with self.assertRaisesRegex(InstallError, "manifest can't be read", msg=call.__name__):
+                call(z)
+
+    def test_damaged_program_leaves_the_installed_copy(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        tuna.install_package(self.package())
+        z = self.damage(self.package(), b"#!/bin/sh")
+        with self.assertRaisesRegex(InstallError, "can't be unpacked"):
+            tuna.install_package(z)
+        base = tuna.user_dir()
+        self.assertEqual(sorted(p.name for p in base.iterdir()), ["org.example.Clock", "org.example.Clock.toml"])
+        self.assertEqual((base / "org.example.Clock" / "clock").read_text(), "#!/bin/sh\nexit 0\n")
+
     def test_gnome_installer_explains_a_tuna_package(self):
         from extstore import installer
         with self.assertRaises(installer.InstallError) as cm:
