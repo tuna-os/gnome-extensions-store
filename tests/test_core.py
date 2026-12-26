@@ -423,6 +423,29 @@ class TestCatalogAndStore(Env):
         with mock.patch.object(gitsource, "_gh_api", return_value={"tag_name": "v3", "assets": []}):
             self.assertEqual(st.find_updates(["follows@x"]), [], "a release without a zip isn't offered")
 
+    def test_git_timeout_does_not_hide_catalog_updates(self):
+        import subprocess
+        from extstore import config, installer
+        from extstore.sources import gitsource
+        from extstore.store import Store
+
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        idx = self._catalog(None)
+        cfg = config.Config(catalogs=[config.CatalogRef("Test", idx.as_uri())], use_ego=False,
+                            path=self.tmp / "cfg.json")
+        st = Store(shell=type("S", (), {"shell_version": "48.0"})(), cfg=cfg)
+        st.refresh_catalogs()
+        installer.save_origin("slow@x", {"source": "git", "git": "https://example.net/slow",
+                                         "commit": "a" * 40})
+        installer.save_origin("hello@extstore.example", {"source": "catalog", "version": "1"})
+
+        timeout = subprocess.TimeoutExpired(["git", "ls-remote"], timeout=60)
+        with mock.patch.object(gitsource, "latest_commit", side_effect=timeout):
+            updates = st.find_updates(["slow@x", "hello@extstore.example"])
+
+        self.assertEqual([(u.uuid, u.available) for u in updates],
+                         [("hello@extstore.example", "2")])
+
     def test_github_rate_limit_is_named(self):
         import email.message
         import urllib.error
