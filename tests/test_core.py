@@ -114,6 +114,12 @@ class TestGitParse(unittest.TestCase):
         g = parse("github.com/owner/repo/releases/tag/v3")
         self.assertEqual((g.forge, g.ref), ("github", "v3"))
 
+    def test_malformed_url_raises_source_error(self):
+        from extstore.sources.gitsource import SourceError, parse
+        for url in ("http://[", "git@[:a/b"):
+            with self.subTest(url=url), self.assertRaises(SourceError):
+                parse(url)
+
 
 class TestInstaller(Env):
     def test_safe_member_rejects_unsafe_paths(self):
@@ -422,6 +428,20 @@ class TestCatalogAndStore(Env):
         self.assertNotIn("/repos/o/pinned/releases/latest", calls, "a link to one tag stays on it")
         with mock.patch.object(gitsource, "_gh_api", return_value={"tag_name": "v3", "assets": []}):
             self.assertEqual(st.find_updates(["follows@x"]), [], "a release without a zip isn't offered")
+
+    def test_malformed_origin_does_not_abort_update_check(self):
+        from extstore import installer
+        from extstore.sources import gitsource
+        from extstore.store import Store
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        installer.save_origin("malformed@x", {"source": "git", "git": "http://["})
+        installer.save_origin("healthy@x", {"source": "git", "git": "https://github.com/o/healthy",
+                                            "commit": "a" * 40})
+        st = Store(shell=type("S", (), {"shell_version": "49"})(),
+                   cfg=type("C", (), {"catalogs": [], "use_ego": False})())
+        with mock.patch.object(gitsource, "latest_commit", return_value="b" * 40):
+            updates = st.find_updates(["malformed@x", "healthy@x"])
+        self.assertEqual([(u.uuid, u.available) for u in updates], [("healthy@x", "b" * 8)])
 
     def test_github_rate_limit_is_named(self):
         import email.message
