@@ -5,6 +5,7 @@ thread, apart from those that talk to the shell (main thread)."""
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass, field
 
 from . import config as config_mod
@@ -227,7 +228,7 @@ class Store:
                                                   tag, "git", gref=g))
                         continue
                     head = gitsource.latest_commit(g)
-                except (gitsource.SourceError, net.NetError, OSError):
+                except (gitsource.SourceError, net.NetError, OSError, subprocess.SubprocessError):
                     continue
                 if head and o.get("commit") and head != o["commit"]:
                     out.append(UpdateInfo(uuid, name, o["commit"][:8], head[:8], "git", gref=g))
