@@ -53,6 +53,15 @@ class TestModel(unittest.TestCase):
         self.assertFalse(shell_matches(["46"], "47.0"))
         self.assertFalse(shell_matches(["3.36"], "3.38.1"))
 
+    def test_version_key_non_decimal_digits(self):
+        from extstore.model import Listing, Release, version_key
+        self.assertEqual(version_key("48.²"), [(0, 48), (1, "²")])
+        huge = "9" * 5000  # over int()'s digit limit
+        self.assertEqual(version_key(huge), [(1, huge)])
+        listing = Listing(uuid="a@b.c", name="A",
+                          releases=[Release(version="1", shell_versions=["48", "²"])])
+        self.assertEqual(listing.supported_shells(), ["²", "48"])
+
 
 class TestLinks(unittest.TestCase):
     def test_forms(self):
