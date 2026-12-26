@@ -135,7 +135,11 @@ def shell_matches(declared: list[str], shell_version: str) -> bool:
 def version_key(v: str):
     out = []
     for part in re.split(r"[.\-]", str(v)):
-        out.append((0, int(part)) if part.isdigit() else (1, part))
+        try:
+            # isdigit() also accepts characters such as '²' that int() rejects
+            out.append((0, int(part)) if part.isdecimal() else (1, part))
+        except ValueError:  # more digits than int() is willing to convert
+            out.append((1, part))
     return out
 
 
