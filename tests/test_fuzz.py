@@ -234,21 +234,34 @@ class TestGitParseFuzz(unittest.TestCase):
         rng = random.Random(12)
         seeded_urls = [
             "http://[", "https://github.com/o/r/-/tree/main", "https://codeberg.org/o/r/src/branch/main/%2e%2e",
-            "git+https://gitlab.com/o/r", "file:///tmp/ext.zip", "https://example.org/a@b.zip",
+            "git+https://gitlab.com/o/r", "https://git.sr.ht/~o/r/tree/main", "https://example.org/o/r",
+            "https://example.org/o/r/tree/main/]@", "https://example.org/a@b.zip", "file:///tmp/ext.zip",
         ]
         urls = seeded_urls + [rand_link(rng) for _ in range(ITERATIONS)]
+        accepted = rejected = 0
+        forges = set()
         for url in urls:
-            ref, subdir, sha256 = rand_text(rng), rand_text(rng), rand_text(rng, "0123456789abcdef", 64)
+            ref, subdir = rand_text(rng), rand_text(rng)
+            if url in seeded_urls:
+                sha256 = "a" * 64 if url.endswith(".zip") else ""
+            else:
+                sha256 = "" if rng.random() < 0.8 else rand_text(rng, "0123456789abcdef", 64)
             try:
                 parsed = gitsource.parse(url, ref=ref, subdir=subdir, sha256=sha256)
             except gitsource.SourceError:
+                rejected += 1
                 continue
             except Exception as e:  # noqa: BLE001
                 self.fail(f"gitsource.parse({url!r}) raised {type(e).__name__}: {e}")
             self.assertIsInstance(parsed, gitsource.GitRef)
+            accepted += 1
+            forges.add(parsed.forge)
             self.assertIn(parsed.forge, {"github", "gitlab", "gitea", "sourcehut", "git", "zip"})
             if parsed.sha256:
                 self.assertEqual(parsed.forge, "zip")
+        self.assertGreater(accepted, 0)
+        self.assertGreater(rejected, 0)
+        self.assertEqual(forges, {"github", "gitlab", "gitea", "sourcehut", "git", "zip"})
 
     def test_find_extension_root_rejects_fuzzed_paths_outside_tree(self):
         rng = random.Random(13)
