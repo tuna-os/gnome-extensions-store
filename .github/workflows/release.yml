@@ -1,10 +1,9 @@
 name: Release
-# Every merged change to the app becomes a release: tests pass, the Flatpak
-# builds natively for x86_64 and aarch64, the built /app tree of each is
-# attached to a GitHub release as a tarball, and FlatPark is told. FlatPark
-# repackages those tarballs (it accepts tar/zip/deb/AppImage downloads, not
-# .flatpak bundles) and publishes them to users within minutes, so nothing
-# is submitted by hand after the first listing. See docs/flatpark.md.
+# Every merged change to the app becomes a release: tests pass, the Flatpak and
+# AppImage build natively for x86_64 and aarch64, each is attached to a GitHub
+# release, and FlatPark is told. FlatPark repackages the Flatpak tarballs and
+# publishes them to users within minutes, so nothing is submitted by hand after
+# the first listing. See docs/flatpark.md and build-aux/appimage/.
 #
 # Versions are v0.1.<n>-style tags counted up from the latest v* tag; the
 # number is stamped into the build, never committed.
@@ -99,9 +98,44 @@ jobs:
             gnome-extensions-store-${{ matrix.arch }}.tar.gz
             gnome-extensions-store-${{ matrix.arch }}.flatpak
           retention-days: 7
+  appimage:
+    name: Anylinux-AppImage (${{ matrix.arch }})
+    needs: version
+    # Each arch builds natively on its own runner (no QEMU).
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [x86_64, aarch64]
+    container:
+      image: ghcr.io/pkgforge-dev/archlinux:latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Preparing Container
+        uses: pkgforge-dev/anylinux-setup-action@b2d1ce4216f71162e00ae58fa11ee9aeb723d0d5 # v5
+      - name: Stamp the version
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          v="${TAG#v}"
+          sed -i "s/version: '0.1.0'/version: '$v'/" meson.build
+          sed -i "s/__version__ = \".*\"/__version__ = \"$v\"/" extstore/__init__.py
+          sed -i "s|<releases>|<releases>\n    <release version=\"$v\" date=\"$(date -u +%F)\"/>|" data/$APP_ID.metainfo.xml
+      - name: Install Dependencies
+        run: sh ./build-aux/appimage/get-dependencies.sh
+      - name: Make AppImage
+        run: sh ./build-aux/appimage/make-appimage.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AppImage-${{ matrix.arch }}
+          path: dist
+          retention-days: 7
   release:
     name: Publish the release
-    needs: [version, build]
+    needs: [version, build, appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -110,12 +144,16 @@ jobs:
         with:
           pattern: build-*
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: AppImage-*
+          merge-multiple: true
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" ./*.tar.gz ./*.flatpak --repo "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" ./*.tar.gz ./*.flatpak ./*.AppImage ./*.AppImage.zsync --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
   flatpark:
     name: Tell FlatPark
