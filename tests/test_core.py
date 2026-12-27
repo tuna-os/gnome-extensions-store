@@ -443,6 +443,49 @@ class TestCatalogAndStore(Env):
             updates = st.find_updates(["malformed@x", "healthy@x"])
         self.assertEqual([(u.uuid, u.available) for u in updates], [("healthy@x", "b" * 8)])
 
+    def _write_origins(self, data):
+        from extstore import paths
+        (paths.app_data_dir() / "installed.json").write_text(json.dumps(data))
+
+    def _write_installed_metadata(self, uuid, text):
+        from extstore import paths
+        d = paths.user_extensions_dir() / uuid
+        d.mkdir(parents=True)
+        (d / "metadata.json").write_text(text)
+
+    def _update_store(self):
+        from extstore.store import Store
+        return Store(shell=type("S", (), {"shell_version": "49"})(),
+                     cfg=type("C", (), {"catalogs": [], "use_ego": False})())
+
+    def test_non_dict_origin_value_does_not_abort_update_check(self):
+        from extstore import installer
+        from extstore.sources import gitsource
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        self._write_origins({
+            "str@x": "x", "list@x": [1], "num@x": 3,
+            "healthy@x": {"source": "git", "git": "https://github.com/o/healthy", "commit": "a" * 40},
+        })
+        self.assertEqual(list(installer.load_origins()), ["healthy@x"])
+        with mock.patch.object(gitsource, "latest_commit", return_value="b" * 40):
+            updates = self._update_store().find_updates(["str@x", "list@x", "num@x", "healthy@x"])
+        self.assertEqual([(u.uuid, u.available) for u in updates], [("healthy@x", "b" * 8)])
+
+    def test_non_dict_installed_metadata_does_not_abort_update_check(self):
+        from extstore import installer
+        from extstore.sources import gitsource
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        git = {"source": "git", "git": "https://github.com/o/x", "commit": "a" * 40}
+        installer.save_origin("bad@x", dict(git))
+        installer.save_origin("healthy@x", dict(git))
+        self._write_installed_metadata("bad@x", "[1]")
+        self._write_installed_metadata("healthy@x", '{"name": "Healthy"}')
+        self.assertIsNone(installer.read_installed_metadata("bad@x"))
+        self.assertEqual(installer.read_installed_metadata("healthy@x"), {"name": "Healthy"})
+        with mock.patch.object(gitsource, "latest_commit", return_value="b" * 40):
+            updates = self._update_store().find_updates(["bad@x", "healthy@x"])
+        self.assertEqual({u.uuid: u.name for u in updates}, {"bad@x": "bad@x", "healthy@x": "Healthy"})
+
     def test_git_timeout_does_not_hide_catalog_updates(self):
         import subprocess
         from extstore import config, installer
