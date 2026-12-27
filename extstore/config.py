@@ -76,6 +76,14 @@ def _read_json(path: Path):
         return None
 
 
+def _valid_entry(data, default_name: str) -> bool:
+    """A catalog entry needs a non-empty string url and, when present, a string name."""
+    if not isinstance(data, dict):
+        return False
+    url = data.get("url")
+    return isinstance(url, str) and bool(url) and isinstance(data.get("name", default_name), str)
+
+
 def load() -> Config:
     cfg = Config(path=paths.app_config_dir() / "config.json")
     seen: set[str] = set()
@@ -86,7 +94,7 @@ def load() -> Config:
             continue
         for f in sorted(cdir.glob("*.json")):
             data = _read_json(f)
-            if isinstance(data, dict) and data.get("url") and data["url"] not in seen:
+            if _valid_entry(data, f.stem) and data["url"] not in seen:
                 seen.add(data["url"])
                 cfg.catalogs.append(
                     CatalogRef(
@@ -100,8 +108,9 @@ def load() -> Config:
     user = _read_json(cfg.path) if cfg.path and cfg.path.exists() else None
     if isinstance(user, dict):
         cfg.use_ego = bool(user.get("use_ego", True))
-        for c in user.get("catalogs", []):
-            if isinstance(c, dict) and c.get("url") and c["url"] not in seen:
+        entries = user.get("catalogs", [])
+        for c in entries if isinstance(entries, list) else []:
+            if _valid_entry(c, "") and c["url"] not in seen:
                 seen.add(c["url"])
                 cfg.catalogs.append(
                     CatalogRef(str(c.get("name", c["url"])), str(c["url"]), bool(c.get("curated")), "user")

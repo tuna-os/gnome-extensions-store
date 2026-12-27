@@ -540,6 +540,50 @@ class TestConfig(Env):
         cfg.add_catalog("Mine", "https://m/index.json")
         self.assertEqual(len(config.load().catalogs), 2)
 
+    def _user_config(self, data):
+        d = self.tmp / "config" / "gnome-extensions-store"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "config.json").write_text(json.dumps(data))
+
+    def _distributor_file(self, data):
+        d = self.tmp / "etc" / "catalogs.d"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "a.json").write_text(json.dumps(data))
+
+    def _assert_defaults_only(self, cfg):
+        self.assertTrue(cfg.catalogs)
+        self.assertTrue(all(c.origin == "default" for c in cfg.catalogs))
+
+    def test_user_config_malformed_catalogs_values(self):
+        from extstore import config
+        for bad in (None, 5, "x", {"url": "https://u/"}):
+            with self.subTest(catalogs=bad):
+                self._user_config({"catalogs": bad})
+                self._assert_defaults_only(config.load())
+
+    def test_user_config_skips_wrong_typed_entries(self):
+        from extstore import config
+        entries = [{"url": ["a"]}, {"url": {"a": 1}}, {"url": 5}, {"url": ""}, {"url": None},
+                   {"url": "https://u/index.json", "name": ["n"]}, "str", 3, None]
+        for e in entries:
+            with self.subTest(entry=e):
+                self._user_config({"catalogs": [e]})
+                self._assert_defaults_only(config.load())
+
+    def test_user_config_keeps_valid_entries_among_bad(self):
+        from extstore import config
+        self._user_config({"catalogs": [{"url": ["a"]}, {"url": "https://ok/index.json", "name": "Ok"}]})
+        user = [c for c in config.load().catalogs if c.origin == "user"]
+        self.assertEqual([(c.name, c.url) for c in user], [("Ok", "https://ok/index.json")])
+
+    def test_distributor_file_wrong_typed_values_skipped(self):
+        from extstore import config
+        for bad in ({"url": ["x"]}, {"url": {"a": 1}}, {"url": 5}, {"url": ""},
+                    {"url": "https://d/index.json", "name": ["n"]}):
+            with self.subTest(data=bad):
+                self._distributor_file(bad)
+                self._assert_defaults_only(config.load())
+
 
 if __name__ == "__main__":
     unittest.main()
