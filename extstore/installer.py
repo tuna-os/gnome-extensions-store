@@ -324,9 +324,10 @@ def read_installed_metadata(uuid: str) -> dict | None:
         p = d / uuid / "metadata.json"
         if p.exists():
             try:
-                return json.loads(p.read_text())
+                data = json.loads(p.read_text())
             except (OSError, ValueError):
                 return None
+            return data if isinstance(data, dict) else None
     return None
 
 
@@ -339,7 +340,9 @@ def _origins_path() -> Path:
 def load_origins() -> dict:
     try:
         data = json.loads(_origins_path().read_text())
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(v, dict)}
     except (OSError, ValueError):
         return {}
 
