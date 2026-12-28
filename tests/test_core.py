@@ -628,5 +628,77 @@ class TestConfig(Env):
                 self._assert_defaults_only(config.load())
 
 
+def _import_shellbridge():
+    """Import extstore.shellbridge, stubbing gi when PyGObject is absent."""
+    try:
+        from extstore import shellbridge
+        return shellbridge
+    except ImportError:
+        import sys
+        import types
+
+        gi = types.ModuleType("gi")
+        repo = types.ModuleType("gi.repository")
+        repo.Gio = types.SimpleNamespace()
+        repo.GLib = types.SimpleNamespace(Variant=object, Error=Exception)
+        repo.GObject = types.SimpleNamespace(
+            Object=object,
+            SignalFlags=types.SimpleNamespace(RUN_LAST=0),
+        )
+        gi.repository = repo
+        with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repo}):
+            from extstore import shellbridge
+            return shellbridge
+
+
+class TestShellBridge(Env):
+    def test_scan_disk_skips_non_object_metadata(self):
+        from extstore import paths
+
+        shellbridge = _import_shellbridge()
+        ext_dir = paths.user_extensions_dir()
+        for uuid, content in (
+            ("bad-list@x", "[]"),
+            ("bad-null@x", "null"),
+            ("bad-num@x", "42"),
+            ("bad-str@x", '"text"'),
+            ("healthy@x", '{"name": "Healthy"}'),
+        ):
+            d = ext_dir / uuid
+            d.mkdir(parents=True)
+            (d / "metadata.json").write_text(content)
+
+        with mock.patch.object(paths, "system_extension_dirs", return_value=[]):
+            got = shellbridge._scan_disk(set())
+
+        self.assertEqual(len(got), 1)
+        self.assertIsInstance(got[0], shellbridge.Installed)
+        self.assertEqual((got[0].uuid, got[0].name), ("healthy@x", "Healthy"))
+
+    def test_scan_disk_handles_non_list_shell_version(self):
+        from extstore import paths
+
+        shellbridge = _import_shellbridge()
+        ext_dir = paths.user_extensions_dir()
+        for uuid, content, want in (
+            ("sv-null@x", '{"name": "x", "shell-version": null}', []),
+            ("sv-num@x", '{"shell-version": 45}', []),
+            ("sv-str@x", '{"shell-version": "45"}', []),
+            ("sv-list@x", '{"shell-version": ["48", 49]}', ["48", "49"]),
+        ):
+            with self.subTest(uuid=uuid):
+                d = ext_dir / uuid
+                d.mkdir(parents=True)
+                (d / "metadata.json").write_text(content)
+                try:
+                    with mock.patch.object(paths, "system_extension_dirs", return_value=[]):
+                        got = shellbridge._scan_disk(set())
+                    self.assertEqual(len(got), 1)
+                    self.assertEqual(got[0].uuid, uuid)
+                    self.assertEqual(got[0].shell_versions, want)
+                finally:
+                    shutil.rmtree(d)
+
+
 if __name__ == "__main__":
     unittest.main()
