@@ -44,13 +44,22 @@ CAPABILITIES = {
     "add-quick-settings-toggle": "Add a toggle to Quick Settings",
     "send-notification": "Show notifications",
     "supersede-tray-items": "Hide the tray icons of the apps it replaces",
+    "set-clipboard": "Copy to the clipboard when you choose a menu row",
+    "decorate-shell": "Mark the Quick Settings power button with a colour and a badge",
+    "read-system-status": "See how long the system has been on and whether an update is waiting for a restart",
+    "add-search-provider": "See what you type in search after its prefix",
 }
-# A capability here lets an extension affect more than its own bar item or menu.
-# v1 has none beyond the list above: no input, clipboard, windows or screen.
 
 _TOP_KEYS = {"id", "name", "description", "exec", "api", "capabilities", "license", "url",
-             "gnome-uuid", "supersedes-tray-item", "settings"}
+             "gnome-uuid", "supersedes-tray-item", "search-prefix", "settings", "sandbox", "screenshot"}
 _TRAY_KEYS = {"id", "title", "process"}
+_SANDBOX_KEYS = {"fs-read", "fs-write", "net-connect", "dbus-talk"}
+_SCREENSHOT_KEYS = {"file", "caption"}
+MAX_SANDBOX_ENTRIES = 32
+MAX_SCREENSHOTS = 8
+_SEARCH_PREFIX_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,15} ")
+_DBUS_SEGMENT_RE = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*")
+_DBUS_REFUSED = {"org.freedesktop.systemd1", "org.freedesktop.Flatpak"}
 _SETTINGS_KEYS = {"schema", "row"}
 _ROW_KEYS = {"key", "title", "subtitle", "group", "widget", "choices", "min", "max", "step"}
 _ROW_WIDGETS = {"switch", "combo", "spin", "entry", "string-list", "command-list"}
@@ -84,6 +93,9 @@ class Manifest:
     capabilities: list[str] = field(default_factory=list)
     gnome_uuid: list[str] = field(default_factory=list)
     settings: dict | None = None
+    sandbox: dict | None = None
+    screenshots: list[dict] = field(default_factory=list)
+    search_prefix: str | None = None
 
     def as_metadata(self) -> dict:
         return {"uuid": self.id, "name": self.name, "description": self.description,
@@ -97,6 +109,105 @@ def _text(d: dict, key: str) -> str:
         return str(d.get(key, ""))
     except (ValueError, RecursionError) as e:
         raise InstallError(f"The manifest's {key} is malformed.") from e
+
+
+def _validate_search_prefix(caps: list[str], prefix: object) -> str | None:
+    if "add-search-provider" not in caps:
+        if prefix is not None:
+            raise InstallError("search-prefix needs the add-search-provider capability.")
+        return None
+    if not isinstance(prefix, str) or not _SEARCH_PREFIX_RE.fullmatch(prefix):
+        raise InstallError(
+            "add-search-provider needs a search-prefix of 2-16 lowercase letters, digits or '-', followed by one space."
+        )
+    return prefix
+
+
+def _validate_sandbox_path(path: str) -> None:
+    if (
+        path == "/"
+        or not path.startswith(("/", "~/", "$XDG_RUNTIME_DIR/"))
+        or len(path.encode("utf-8")) > 4096
+        or "\0" in path
+        or ".." in PurePosixPath(path).parts
+    ):
+        raise InstallError(
+            f"sandbox path {path!r} must be absolute, ~/... or $XDG_RUNTIME_DIR/..., without '..'."
+        )
+
+
+def _validate_net_connect(entry: str) -> None:
+    host, sep, port = entry.rpartition(":")
+    host = host.lstrip("[").rstrip("]")
+    if (
+        not sep
+        or not host
+        or not all(c.isascii() and (c.isalnum() or c in ".-:") for c in host)
+        or not (port.isascii() and port.isdigit() and len(port) <= 5 and 1 <= int(port) <= 65535)
+    ):
+        raise InstallError(f"sandbox net-connect {entry!r} is not host:port.")
+
+
+def _validate_dbus_name(name: str) -> None:
+    if len(name) > 255 or "." not in name or not all(_DBUS_SEGMENT_RE.fullmatch(p) for p in name.split(".")):
+        raise InstallError(f"sandbox dbus-talk {name!r} is not a well-known bus name.")
+    if name in _DBUS_REFUSED:
+        raise InstallError(f"sandbox dbus-talk {name!r} can start unconfined programs.")
+
+
+def _validate_sandbox(sb: object) -> dict | None:
+    if sb is None:
+        return None
+    if not isinstance(sb, dict):
+        raise InstallError("The manifest's [sandbox] table is malformed.")
+    unknown = set(sb) - _SANDBOX_KEYS
+    if unknown:
+        raise InstallError(f"The manifest's [sandbox] table has keys Tuna doesn't know: {', '.join(sorted(unknown))}.")
+    for key in _SANDBOX_KEYS:
+        if key not in sb:
+            continue
+        items = sb[key]
+        if not isinstance(items, list) or not all(isinstance(v, str) for v in items):
+            raise InstallError(f"sandbox {key} must be a list of strings.")
+        if len(items) > MAX_SANDBOX_ENTRIES:
+            raise InstallError(f"sandbox {key} has more than {MAX_SANDBOX_ENTRIES} entries.")
+    for path in [*sb.get("fs-read", ()), *sb.get("fs-write", ())]:
+        _validate_sandbox_path(path)
+    for entry in sb.get("net-connect", ()):
+        _validate_net_connect(entry)
+    for name in sb.get("dbus-talk", ()):
+        _validate_dbus_name(name)
+    return sb
+
+
+def _validate_screenshots(shots: object) -> list[dict]:
+    if shots is None:
+        return []
+    if not isinstance(shots, list):
+        raise InstallError("screenshot must be a list of tables.")
+    if len(shots) > MAX_SCREENSHOTS:
+        raise InstallError(f"The manifest lists more than {MAX_SCREENSHOTS} screenshots.")
+    out: list[dict] = []
+    for s in shots:
+        if not isinstance(s, dict) or set(s) - _SCREENSHOT_KEYS:
+            raise InstallError("A screenshot entry has keys Tuna doesn't know.")
+        file, caption = s.get("file"), s.get("caption")
+        if not isinstance(file, str) or not isinstance(caption, str):
+            raise InstallError("Each screenshot entry needs string file and caption fields.")
+        p = PurePosixPath(file)
+        if (
+            not file
+            or "\\" in file
+            or "\0" in file
+            or any(part in ("", ".", "..") for part in file.split("/"))
+            or p.suffix != ".png"
+            or p.name == ".png"
+        ):
+            raise InstallError(f"screenshot {file!r} is not a relative .png path.")
+        if not caption.strip() or len(caption.encode("utf-8")) > 128:
+            raise InstallError(f"screenshot {file!r}: caption must be 1-128 bytes.")
+        out.append({"file": file, "caption": caption})
+    return out
 
 
 def _is_finite_number(value) -> bool:
@@ -177,9 +288,12 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
     for t in tray:
         if not isinstance(t, dict) or set(t) - _TRAY_KEYS:
             raise InstallError("A supersedes-tray-item entry has keys Tuna doesn't know.")
+    search_prefix = _validate_search_prefix(caps, d.get("search-prefix"))
     st = d.get("settings")
     if st is not None:
         _validate_settings(st)
+    sandbox = _validate_sandbox(d.get("sandbox"))
+    screenshots = _validate_screenshots(d.get("screenshot"))
     gu = d.get("gnome-uuid", [])
     if not isinstance(gu, list) or not all(isinstance(u, str) for u in gu):
         raise InstallError("gnome-uuid must be a list of GNOME extension ids.")
@@ -190,7 +304,8 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
             raise InstallError(f"exec must point inside the extension's own folder ({ext_id}/...), not {exe!r}.")
     return Manifest(id=ext_id, name=d["name"].strip(), exec=exe, description=_text(d, "description"),
                     license=_text(d, "license"), url=_text(d, "url"),
-                    capabilities=list(caps), gnome_uuid=list(gu), settings=st)
+                    capabilities=list(caps), gnome_uuid=list(gu), settings=st,
+                    sandbox=sandbox, screenshots=screenshots, search_prefix=search_prefix)
 
 
 def looks_like_package(path: str | Path) -> bool:
