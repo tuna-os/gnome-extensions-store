@@ -280,3 +280,107 @@ class SettingsTable(unittest.TestCase):
             'id = "org.example.Clock"\nname = "Clock"\nexec = "org.example.Clock/run"\napi = 1\n'
             '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nkey = "k"\ntitle = "T"\n')
         self.assertEqual(m.id, "org.example.Clock")
+
+
+class CurrentContract(unittest.TestCase):
+    BASE = 'id = "org.example.Clock"\nname = "Clock"\nexec = "/usr/libexec/tuna-extensions/clock"\napi = 1\n'
+
+    def test_accepts_new_capabilities(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+
+        for cap in ("set-clipboard", "decorate-shell", "read-system-status"):
+            self.assertTrue(tuna.CAPABILITIES.get(cap))
+            self.assertEqual(tuna.parse_manifest(self.BASE + f'capabilities = ["{cap}"]\n', user=False).capabilities, [cap])
+
+        m = tuna.parse_manifest(self.BASE + 'capabilities = ["add-search-provider"]\nsearch-prefix = "ck "\n', user=False)
+        self.assertEqual((m.capabilities, m.search_prefix), (["add-search-provider"], "ck "))
+
+        for bad in (
+            'capabilities = ["add-search-provider"]\n',
+            'search-prefix = "ck "\n',
+            'capabilities = ["add-search-provider"]\nsearch-prefix = "c "\n',
+            'capabilities = ["add-search-provider"]\nsearch-prefix = "ck"\n',
+            'capabilities = ["add-search-provider"]\nsearch-prefix = "CK "\n',
+            'capabilities = ["unknown-cap"]\n',
+        ):
+            with self.assertRaises(InstallError, msg=bad):
+                tuna.parse_manifest(self.BASE + bad, user=False)
+
+    def test_accepts_and_validates_sandbox(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+
+        m = tuna.parse_manifest(
+            self.BASE + '[sandbox]\nfs-read = ["~/.config/dconf", "/etc/foo"]\nfs-write = ["$XDG_RUNTIME_DIR/dconf"]\n'
+            'net-connect = ["127.0.0.1:8384", "[::1]:80"]\ndbus-talk = ["org.bluez", "org.gnome.SessionManager"]\n',
+            user=False,
+        )
+        self.assertEqual(m.sandbox["net-connect"], ["127.0.0.1:8384", "[::1]:80"])
+        self.assertEqual(tuna.parse_manifest(self.BASE + "[sandbox]\n", user=False).sandbox, {})
+        self.assertEqual(tuna.parse_manifest(self.BASE + "[sandbox]\ndbus-talk = []\n", user=False).sandbox["dbus-talk"], [])
+
+        for bad in (
+            "sandbox = false\n", "[sandbox]\ntypo = []\n", '[sandbox]\nfs-read = "relative"\n',
+            '[sandbox]\nfs-read = ["relative"]\n', '[sandbox]\nfs-read = ["/a/../b"]\n', '[sandbox]\nfs-write = ["/"]\n',
+            '[sandbox]\nnet-connect = ["host"]\n', '[sandbox]\nnet-connect = ["h:0"]\n', '[sandbox]\nnet-connect = ["h:65536"]\n',
+            '[sandbox]\ndbus-talk = [""]\n', '[sandbox]\ndbus-talk = ["UPower"]\n', '[sandbox]\ndbus-talk = ["org.freedesktop.*"]\n',
+            '[sandbox]\ndbus-talk = ["org.1password"]\n', '[sandbox]\ndbus-talk = [":1.5"]\n',
+            '[sandbox]\ndbus-talk = ["org.freedesktop.systemd1"]\n', '[sandbox]\ndbus-talk = ["org.freedesktop.Flatpak"]\n',
+            '[sandbox]\ndbus-talk = [' + ", ".join(['"a.b"'] * 33) + "]\n",
+        ):
+            with self.assertRaises(InstallError, msg=bad):
+                tuna.parse_manifest(self.BASE + bad, user=False)
+
+    def test_accepts_and_validates_screenshots(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+
+        m = tuna.parse_manifest(
+            self.BASE + '[[screenshot]]\nfile = "org.example.Clock/menu.png"\ncaption = "Clock menu"\n'
+            '[[screenshot]]\nfile = "org.example.Clock/tile.png"\ncaption = "Clock tile"\n',
+            user=False,
+        )
+        self.assertEqual(len(m.screenshots), 2)
+
+        for bad in (
+            'screenshot = "not-a-list"\n', '[[screenshot]]\nfile = "a.png"\ncaption = "c"\nextra = 1\n',
+            '[[screenshot]]\nfile = "/etc/passwd.png"\ncaption = "c"\n', '[[screenshot]]\nfile = "../x.png"\ncaption = "c"\n',
+            '[[screenshot]]\nfile = "./x.png"\ncaption = "c"\n', '[[screenshot]]\nfile = "a/../../x.png"\ncaption = "c"\n',
+            '[[screenshot]]\nfile = "x.jpg"\ncaption = "c"\n', '[[screenshot]]\nfile = ".png"\ncaption = "c"\n',
+            '[[screenshot]]\nfile = "x.png"\ncaption = " "\n', '[[screenshot]]\nfile = "x.png"\n',
+            '[[screenshot]]\ncaption = "c"\n', '[[screenshot]]\nfile = "x.png"\ncaption = "' + ("a" * 129) + '"\n',
+            '[[screenshot]]\nfile = "x.png"\ncaption = "c"\n' * 9,
+        ):
+            with self.assertRaises(InstallError, msg=bad):
+                tuna.parse_manifest(self.BASE + bad, user=False)
+
+    def test_shipped_manifest_fixtures(self):
+        from extstore import tuna
+
+        power_status = (
+            'id = "org.tuna.extensions.PowerStatus"\nname = "Power Status"\n'
+            'description = "A yellow restart icon while an update waits"\n'
+            'exec = "/usr/libexec/tuna-extensions/tuna-ext-power-status"\napi = 1\n'
+            'capabilities = ["add-panel-menu", "decorate-shell", "read-system-status"]\n'
+            'license = "GPL-3.0-or-later"\ngnome-uuid = ["power-status-color@projectbluefin.io"]\n'
+            '[settings]\nschema = "org.tuna.extensions.power-status"\n[[settings.row]]\nkey = "power-button"\n'
+            'title = "Mark the Power Button"\n'
+            '[sandbox]\nfs-read = ["~/.config/dconf"]\nfs-write = ["$XDG_RUNTIME_DIR/dconf"]\n'
+            'dbus-talk = ["org.gnome.SessionManager"]\n'
+            '[[screenshot]]\nfile = "org.tuna.extensions.PowerStatus/menu.png"\n'
+            'caption = "A yellow restart icon once an update is staged"\n'
+        )
+        tailscale = (
+            'id = "org.tuna.extensions.Tailscale"\nname = "Tailscale"\n'
+            'description = "Show Tailscale\'s status in the top bar"\n'
+            'exec = "/usr/libexec/tuna-extensions/tuna-ext-tailscale"\napi = 1\n'
+            'capabilities = ["add-indicator", "add-quick-settings-toggle", "send-notification", "set-clipboard", "supersede-tray-items"]\n'
+            'license = "GPL-3.0-or-later"\ngnome-uuid = ["tailscale-gnome-qs@tailscale-qs.github.io"]\n'
+            '[[supersedes-tray-item]]\nid = "tailscale"\nprocess = "tailscale"\n'
+            '[[screenshot]]\nfile = "org.tuna.extensions.Tailscale/menu.png"\n'
+            'caption = "Exit nodes, devices, preferences, profiles and tailnet files in Quick Settings"\n'
+        )
+        for text in (power_status, tailscale):
+            self.assertTrue(tuna.parse_manifest(text, user=False).screenshots)
+
