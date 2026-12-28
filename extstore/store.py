@@ -15,6 +15,17 @@ from .sources import catalog as catalog_mod
 from .sources import ego, gitsource
 
 
+def all_section_heading(total: int, shell_version: str | None, all_versions: bool) -> tuple[str, str]:
+    """Title and subtitle of the extensions.gnome.org list at the end of Explore.
+    They name the GNOME version while the list is limited to it."""
+    if shell_version and not all_versions:
+        major = str(shell_version).split(".")[0]
+        title = f"{total:,} for GNOME {major}" if total else f"Extensions for GNOME {major}"
+        return title, "Most downloaded first, with a release for your GNOME version."
+    title = f"All {total:,} on extensions.gnome.org" if total else "All of extensions.gnome.org"
+    return title, "Most downloaded first."
+
+
 @dataclass
 class UpdateInfo:
     uuid: str
@@ -38,6 +49,12 @@ class Store:
     def shell_version(self) -> str | None:
         """GNOME Shell's version, or Tuna's extension API version."""
         return getattr(self.shell, "shell_version", None)
+
+    @property
+    def every_version_default(self) -> bool:
+        """Whether extensions.gnome.org lists start with every GNOME version.
+        They start compatible-only whenever the running version is known."""
+        return not self.shell_version
 
     @property
     def ego_enabled(self) -> bool:

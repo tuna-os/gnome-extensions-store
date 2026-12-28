@@ -12,7 +12,7 @@ from ..model import Listing, Trust
 from ..shellbridge import ShellBridge
 from ..tunabridge import TunaBridge
 from ..sources import ego, gitsource
-from ..store import Store, UpdateInfo
+from ..store import Store, UpdateInfo, all_section_heading
 from . import dialogs
 from . import tuna_settings as settings_ui
 from .details import DetailsPage, listing_for_installed
@@ -30,9 +30,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.updates: list[UpdateInfo] = []
         self._search_id = 0
         self.search_sort = "popularity"
-        # The full extensions.gnome.org list shows every extension unless the
-        # person narrows it to ones with a release for their GNOME.
-        self.all_versions = True
+        # The extensions.gnome.org lists start with the extensions that have a
+        # release for this GNOME; the "Only for GNOME X" switch widens them.
+        self.all_versions = self.store.every_version_default
         self.all_section: Gtk.Widget | None = None
         self._refresh_pending = False
 
@@ -320,10 +320,11 @@ class MainWindow(Adw.ApplicationWindow):
         return box
 
     def _all_section(self, first, numpages, total) -> Gtk.Widget:
-        """Every extension on extensions.gnome.org, most popular first, a page
-        at a time."""
+        """The extensions.gnome.org list, most popular first, a page at a time.
+        It holds the extensions with a release for this GNOME version until
+        the switch widens it to every extension."""
         holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        sub = "Most downloaded first."
+        heading, sub = all_section_heading(total, self.store.shell_version, self.all_versions)
         toggle = None
         if self.store.shell_version:
             major = str(self.store.shell_version).split(".")[0]
@@ -352,8 +353,7 @@ class MainWindow(Adw.ApplicationWindow):
             row.append(toggle)
             toggle = row
         self.all_section = holder
-        holder.append(self._paged_section(f"All {total:,} on extensions.gnome.org" if total
-                                          else "All of extensions.gnome.org",
+        holder.append(self._paged_section(heading,
                                           "", "downloads", first, numpages, total, sub, toggle,
                                           scroller=self.explore_content))
         return holder

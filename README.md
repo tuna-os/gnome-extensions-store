@@ -42,13 +42,13 @@ Search across every catalog, and extensions.gnome.org when it's turned on, with 
   <img src="docs/screenshots/06-search.png" alt="Search">
 </picture>
 
-### Every extension on extensions.gnome.org
+### Extensions for your GNOME version
 
-The end of Explore lists every extension on extensions.gnome.org, most downloaded first, loading more as you scroll. A switch narrows it to the ones with a release for your GNOME version.
+The end of Explore lists the extensions on extensions.gnome.org that have a release for your GNOME version, most downloaded first, loading more as you scroll. A switch widens it to every extension on extensions.gnome.org.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/07-all.png">
-  <img src="docs/screenshots/07-all.png" alt="Every extension on extensions.gnome.org, with Show More">
+  <img src="docs/screenshots/07-all.png" alt="Extensions for your GNOME version, with Show More and a switch to list every extension">
 </picture>
 
 ### Install from a git link
