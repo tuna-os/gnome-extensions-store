@@ -331,6 +331,8 @@ def _scan_disk(enabled: set[str]) -> list[Installed]:
                 meta = json.loads(meta_p.read_text())
             except (OSError, ValueError):
                 continue
+            if not isinstance(meta, dict):
+                continue
             seen.add(d.name)
             out.append(Installed(
                 uuid=d.name,
