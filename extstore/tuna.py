@@ -17,6 +17,7 @@ do we.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -59,6 +60,10 @@ MAX_SCREENSHOTS = 8
 _SEARCH_PREFIX_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,15} ")
 _DBUS_SEGMENT_RE = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*")
 _DBUS_REFUSED = {"org.freedesktop.systemd1", "org.freedesktop.Flatpak"}
+_SETTINGS_KEYS = {"schema", "row"}
+_ROW_KEYS = {"key", "title", "subtitle", "group", "widget", "choices", "min", "max", "step"}
+_ROW_WIDGETS = {"switch", "combo", "spin", "entry", "string-list", "command-list"}
+_CHOICE_KEYS = {"value", "label"}
 
 
 def user_dir() -> Path:
@@ -205,6 +210,53 @@ def _validate_screenshots(shots: object) -> list[dict]:
     return out
 
 
+def _is_finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _validate_settings_row(r) -> None:
+    """Validate one [[settings.row]] table."""
+    if not isinstance(r, dict):
+        raise InstallError("Each [settings.row] entry must be a table.")
+    if set(r) - _ROW_KEYS:
+        raise InstallError("A [settings.row] entry has keys Tuna doesn't know.")
+    widget = r.get("widget")
+    if widget is not None and (not isinstance(widget, str) or widget not in _ROW_WIDGETS):
+        raise InstallError("A [settings.row] entry has an unknown widget.")
+    if widget == "command-list":
+        if "key" in r and not isinstance(r["key"], str):
+            raise InstallError("A [settings.row] key must be a string.")
+    elif not isinstance(r.get("key"), str) or not r["key"].strip():
+        raise InstallError("Each [settings.row] entry needs a key.")
+    for text_key in ("title", "subtitle", "group"):
+        if text_key in r and not isinstance(r[text_key], str):
+            raise InstallError(f"A [settings.row] {text_key} must be a string.")
+    if "choices" in r:
+        choices = r["choices"]
+        if not isinstance(choices, list):
+            raise InstallError("A [settings.row] choices must be a list of tables.")
+        for c in choices:
+            if (not isinstance(c, dict) or set(c) - _CHOICE_KEYS
+                    or not isinstance(c.get("value"), str) or not isinstance(c.get("label"), str)):
+                raise InstallError("Each [settings.row] choice must be a table with string value and label.")
+    for num_key in ("min", "max", "step"):
+        if num_key in r and not _is_finite_number(r[num_key]):
+            raise InstallError(f"A [settings.row] {num_key} must be a finite number.")
+
+
+def _validate_settings(st) -> None:
+    """Validate a manifest's [settings] table."""
+    if not isinstance(st, dict) or set(st) - _SETTINGS_KEYS:
+        raise InstallError("The manifest's [settings] table is malformed.")
+    if not isinstance(st.get("schema", ""), str):
+        raise InstallError("The manifest's [settings] schema must be a string.")
+    rows = st.get("row", [])
+    if not isinstance(rows, list):
+        raise InstallError("The manifest's [settings] row must be a list of tables.")
+    for r in rows:
+        _validate_settings_row(r)
+
+
 def parse_manifest(text: str, *, user: bool = True) -> Manifest:
     """Parse and validate a manifest the way the shell does."""
     try:
@@ -238,9 +290,8 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
             raise InstallError("A supersedes-tray-item entry has keys Tuna doesn't know.")
     search_prefix = _validate_search_prefix(caps, d.get("search-prefix"))
     st = d.get("settings")
-    if st is not None and (not isinstance(st, dict) or not isinstance(st.get("schema", ""), str)
-                           or not isinstance(st.get("row", []), list)):
-        raise InstallError("The manifest's [settings] table is malformed.")
+    if st is not None:
+        _validate_settings(st)
     sandbox = _validate_sandbox(d.get("sandbox"))
     screenshots = _validate_screenshots(d.get("screenshot"))
     gu = d.get("gnome-uuid", [])

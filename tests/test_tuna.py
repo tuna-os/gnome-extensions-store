@@ -273,13 +273,76 @@ class Bundled(TunaCase):
         self.assertEqual(x["icon"], "shots/org.example.Clock/icon-own.png")
 
 
-class SettingsTable(unittest.TestCase):
+class SettingsTable(TunaCase):
     def test_settings_table_is_accepted(self):
         from extstore import tuna
         m = tuna.parse_manifest(
             'id = "org.example.Clock"\nname = "Clock"\nexec = "org.example.Clock/run"\napi = 1\n'
             '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nkey = "k"\ntitle = "T"\n')
         self.assertEqual(m.id, "org.example.Clock")
+
+    def test_valid_settings_rows_are_accepted(self):
+        from extstore import tuna
+        valid = [
+            (
+                '[settings]\nschema = "org.example.clock"\n[[settings.row]]\n'
+                'key = "mode"\ntitle = "Mode"\nsubtitle = "Pick one"\ngroup = "General"\n'
+                'widget = "combo"\n'
+                'choices = [{ value = "a", label = "A" }, { value = "b", label = "B" }]\n'
+            ),
+            '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nwidget = "command-list"\ntitle = "Commands"\n',
+            '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nwidget = "command-list"\n',
+            '[settings]\n[[settings.row]]\nkey = "interval"\ntitle = "Interval"\nwidget = "spin"\nmin = 0\nmax = 60.5\nstep = 0.5\n',
+            '[settings]\n[[settings.row]]\nkey = "on"\nwidget = "switch"\n',
+            '[settings]\n[[settings.row]]\nkey = "label"\nwidget = "entry"\n',
+            '[settings]\n[[settings.row]]\nkey = "items"\nwidget = "string-list"\n',
+        ]
+        for section in valid:
+            with self.subTest(section=section):
+                m = tuna.parse_manifest(MANIFEST + section)
+                self.assertEqual(m.id, "org.example.Clock")
+
+    def test_rejects_malformed_settings_rows(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        bad = [
+            '[settings]\nextra = 1\n',
+            '[settings]\nrow = [1]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = [1]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = "abc"\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ value = "a" }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ label = "A" }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ value = 1, label = "A" }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ value = "a", label = "A", extra = 1 }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nsurprise = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nwidget = "slider"\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nwidget = ""\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nwidget = 1\n',
+            '[settings]\n[[settings.row]]\ntitle = "Missing key"\n',
+            '[settings]\n[[settings.row]]\nkey = ""\ntitle = "Empty key"\n',
+            '[settings]\n[[settings.row]]\nkey = 1\ntitle = "Int key"\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\ntitle = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nsubtitle = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\ngroup = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nmin = "0"\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nmax = true\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nstep = nan\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nmin = inf\n',
+        ]
+        for section in bad:
+            with self.subTest(section=section):
+                with self.assertRaises(InstallError):
+                    tuna.parse_manifest(MANIFEST + section)
+
+    def test_inspect_package_rejects_malformed_choices(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        for choices in ("[1]", '"abc"', "1"):
+            manifest = MANIFEST + f'[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = {choices}\n'
+            with self.subTest(choices=choices):
+                with self.assertRaises(InstallError):
+                    tuna.inspect_package(self.package(manifest=manifest))
 
 
 class CurrentContract(unittest.TestCase):
@@ -383,4 +446,3 @@ class CurrentContract(unittest.TestCase):
         )
         for text in (power_status, tailscale):
             self.assertTrue(tuna.parse_manifest(text, user=False).screenshots)
-
