@@ -334,6 +334,7 @@ def _scan_disk(enabled: set[str]) -> list[Installed]:
             if not isinstance(meta, dict):
                 continue
             seen.add(d.name)
+            sv = meta.get("shell-version")
             out.append(Installed(
                 uuid=d.name,
                 name=str(meta.get("name", d.name)),
@@ -344,7 +345,7 @@ def _scan_disk(enabled: set[str]) -> list[Installed]:
                 has_prefs=(d / "prefs.js").exists(),
                 path=str(d),
                 version=str(meta.get("version-name") or meta.get("version") or ""),
-                shell_versions=[str(v) for v in meta.get("shell-version", [])],
+                shell_versions=[str(v) for v in sv] if isinstance(sv, list) else [],
                 url=str(meta.get("url", "")),
             ))
     return out

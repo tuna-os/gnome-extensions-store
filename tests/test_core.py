@@ -675,6 +675,30 @@ class TestShellBridge(Env):
         self.assertIsInstance(got[0], shellbridge.Installed)
         self.assertEqual((got[0].uuid, got[0].name), ("healthy@x", "Healthy"))
 
+    def test_scan_disk_handles_non_list_shell_version(self):
+        from extstore import paths
+
+        shellbridge = _import_shellbridge()
+        ext_dir = paths.user_extensions_dir()
+        for uuid, content, want in (
+            ("sv-null@x", '{"name": "x", "shell-version": null}', []),
+            ("sv-num@x", '{"shell-version": 45}', []),
+            ("sv-str@x", '{"shell-version": "45"}', []),
+            ("sv-list@x", '{"shell-version": ["48", 49]}', ["48", "49"]),
+        ):
+            with self.subTest(uuid=uuid):
+                d = ext_dir / uuid
+                d.mkdir(parents=True)
+                (d / "metadata.json").write_text(content)
+                try:
+                    with mock.patch.object(paths, "system_extension_dirs", return_value=[]):
+                        got = shellbridge._scan_disk(set())
+                    self.assertEqual(len(got), 1)
+                    self.assertEqual(got[0].uuid, uuid)
+                    self.assertEqual(got[0].shell_versions, want)
+                finally:
+                    shutil.rmtree(d)
+
 
 if __name__ == "__main__":
     unittest.main()
