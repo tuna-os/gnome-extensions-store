@@ -51,6 +51,14 @@ class TestBrowse(unittest.TestCase):
         store.ego_enabled = False
         self.assertEqual(Store.browse_ego(store, "x"), ([], 0, 0))
 
+    def test_listing_starts_compatible_only_when_the_gnome_version_is_known(self):
+        self.assertFalse(Store.every_version_default.fget(mock.Mock(shell_version="48.2")))
+        self.assertTrue(Store.every_version_default.fget(mock.Mock(shell_version=None)))
+        # The window's first request filters by that default.
+        store = mock.Mock(ego_enabled=True, shell_version="48.2")
+        Store.browse_ego(store, "", 1, "downloads", Store.every_version_default.fget(store))
+        self.assertEqual(self.calls[-1][3], "48.2")
+
 
 if __name__ == "__main__":
     unittest.main()

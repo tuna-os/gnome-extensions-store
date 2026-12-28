@@ -40,6 +40,12 @@ class Store:
         return getattr(self.shell, "shell_version", None)
 
     @property
+    def every_version_default(self) -> bool:
+        """Whether extensions.gnome.org lists start with every GNOME version.
+        They start compatible-only whenever the running version is known."""
+        return not self.shell_version
+
+    @property
     def ego_enabled(self) -> bool:
         """extensions.gnome.org only has GNOME Shell extensions."""
         return self.cfg.use_ego and self.platform == desktop.GNOME

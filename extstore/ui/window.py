@@ -30,9 +30,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.updates: list[UpdateInfo] = []
         self._search_id = 0
         self.search_sort = "popularity"
-        # The full extensions.gnome.org list shows every extension unless the
-        # person narrows it to ones with a release for their GNOME.
-        self.all_versions = True
+        # The extensions.gnome.org lists start with the extensions that have a
+        # release for this GNOME; the "Only for GNOME X" switch widens them.
+        self.all_versions = self.store.every_version_default
         self.all_section: Gtk.Widget | None = None
         self._refresh_pending = False
 
