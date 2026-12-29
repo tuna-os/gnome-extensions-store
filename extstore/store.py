@@ -155,6 +155,13 @@ class Store:
     def is_compatible(self, listing: Listing) -> bool:
         return self.shell_version is None or listing.release_for(self.shell_version) is not None
 
+    def visible_listings(self, listings: list[Listing], every_version: bool) -> list[Listing]:
+        """What an Explore section shows: while the "Only for GNOME X" switch is
+        on, only what works with this GNOME. Tuna has no switch."""
+        if every_version or self.platform != desktop.GNOME:
+            return listings
+        return [l for l in listings if self.is_compatible(l)]
+
     # --- installing (worker thread) ----------------------------------------
 
     def _should_stage(self, uuid: str, loaded_uuids: set[str]) -> bool:
