@@ -37,7 +37,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._refresh_pending = False
         self._home_id = 0
         self._home_versions = self.all_versions  # what Explore was last built for
-        self._home_data = ([], None)  # recent listings and errors, kept for rebuilds
+        self._home_loading = False  # a reload() hasn't been shown yet
+        self._home_recent = None  # the newest extensions, once loaded; kept for rebuilds
 
         self.toasts = Adw.ToastOverlay()
         self.nav = Adw.NavigationView()
@@ -175,30 +176,33 @@ class MainWindow(Adw.ApplicationWindow):
 
     def reload(self, force: bool = False):
         self.explore.set_visible_child_name("loading")
+        self._home_loading = True
+        self._fetch_explore(max_age=0 if force else 3600)
+        self.check_updates()
+
+    def _fetch_explore(self, recent=None, max_age=None):
+        """Fetch what Explore shows and build it. With max_age, the catalogs
+        too. A newer fetch replaces this one."""
         self._home_id += 1
         hid = self._home_id
         every = self._home_versions = self.all_versions
 
         def work():
-            self.store.refresh_catalogs(max_age=0 if force else 3600)
-            popular, recent = [], []
-            errs = []
-            if self.store.ego_enabled:
-                # Independent queries: one failing leaves the other section.
-                # (extensions.gnome.org's sorts are popularity, downloads,
-                # created, name and relevance; "recent" now answers 404.)
-                try:
-                    popular = self.store.browse_ego("", 1, "downloads", every)
-                except net.NetError as e:
-                    errs.append(str(e))
-                try:
-                    recent, _ = self.store.search_ego("", sort="created")
-                except net.NetError as e:
-                    errs.append(str(e))
-            return popular or ([], 0, 0), recent, "; ".join(errs) or None
+            if max_age is not None:
+                self.store.refresh_catalogs(max_age=max_age)
+            return self.store.explore_lists(every, recent)
 
-        net.run_async(work, lambda res, err: hid == self._home_id and self._loaded(res, err))
-        self.check_updates()
+        def done(res, err):
+            if hid != self._home_id:
+                return
+            lists = res or (([], 0, 0), recent, str(err))
+            if every != self.all_versions:  # switched while this was loading
+                self._fetch_explore(lists[1])
+                return
+            self._home_loading = False
+            self._loaded(*lists)
+
+        net.run_async(work, done)
 
     def _queue_refresh(self):
         if self._refresh_pending:
@@ -258,25 +262,15 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _rebuild_explore(self):
         """Explore again for the switch's new position. The curated sections
-        follow it even when extensions.gnome.org can't be reached."""
-        self._home_id += 1
-        hid = self._home_id
-        every = self._home_versions = self.all_versions
+        follow it even when extensions.gnome.org can't be reached. A pending
+        reload() isn't replaced: it follows the switch when it finishes."""
+        if not self._home_loading:
+            self._fetch_explore(self._home_recent)
 
-        def done(res, err):
-            if hid != self._home_id:
-                return
-            if err:
-                self.toast(f"Couldn't load extensions.gnome.org: {err}")
-            recent, ego_err = self._home_data
-            self._loaded((res or ([], 0, 0), recent, ego_err), None)
-
-        net.run_async(self.store.browse_ego, done, "", 1, "downloads", every)
-
-    def _loaded(self, res, err):
-        everything, recent, ego_err = res if res else (([], 0, 0), [], str(err))
+    def _loaded(self, everything, recent, ego_err):
         popular = everything[0]
-        self._home_data = (recent, ego_err)
+        self._home_recent = recent
+        recent = recent or []
         problems = list(self.store.catalog_errors)
         if ego_err:
             problems.append(f"extensions.gnome.org: {ego_err}")
@@ -377,11 +371,11 @@ class MainWindow(Adw.ApplicationWindow):
         heading, sub = all_section_heading(total, self.store.shell_version, self._home_versions)
         self.all_section = holder
         holder.append(self._paged_section(heading, "", "downloads", first, numpages, total, sub,
-                                          scroller=self.explore_content))
+                                          scroller=self.explore_content, every_version=self._home_versions))
         return holder
 
     def _paged_section(self, title, text, sort, first, numpages, total, subtitle="",
-                       scroller=None) -> Gtk.Widget:
+                       scroller=None, every_version=None) -> Gtk.Widget:
         """A section that pages through every extensions.gnome.org match with
         a Show More button, and loads the next page by itself when the
         scroller reaches the bottom."""
@@ -400,6 +394,7 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(more)
         shown: set[str] = set()
         state = {"page": 1, "pages": numpages}
+        every = self.all_versions if every_version is None else every_version
 
         def add(items):
             for l in items:
@@ -428,7 +423,7 @@ class MainWindow(Adw.ApplicationWindow):
                 state["page"], state["pages"] = nxt, pages
                 add(items)
 
-            net.run_async(self.store.browse_ego, done, text, nxt, sort, self.all_versions)
+            net.run_async(self.store.browse_ego, done, text, nxt, sort, every)
 
         more.connect("clicked", clicked)
         add(first)
@@ -474,7 +469,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._search_id += 1
         sid = self._search_id
         if not text:
-            self.explore.set_visible_child_name("home")
+            self.explore.set_visible_child_name("loading" if self._home_loading else "home")
             if self._home_versions != self.all_versions:  # switched on the search page
                 self._rebuild_explore()
             return
