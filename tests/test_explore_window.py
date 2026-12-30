@@ -143,6 +143,13 @@ class TestExploreWindow(unittest.TestCase):
         clicked(mock.Mock())
         self.assertEqual(self.jobs[-1][2], ("", 2, "downloads", False))
 
+    def test_install_anyway_takes_the_newest_release(self):
+        listing = Listing("two@x.org", "Two", releases=[Release("1", ["45"]), Release("2", ["46"])])
+        self.win._confirm = lambda title, body, label, go: go()
+        self.win._install_catalog = mock.Mock()
+        self.win.install_listing(listing)
+        self.win._install_catalog.assert_called_once_with(listing, listing.releases[1], True)
+
 
 if __name__ == "__main__":
     unittest.main()

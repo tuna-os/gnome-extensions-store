@@ -120,7 +120,8 @@ class DetailsPage(Adw.NavigationPage):
 
         # --- facts ----------------------------------------------------
         facts = Adw.PreferencesGroup(title="Details")
-        version = (inst.version if inst else "") or (l.releases[0].version if l.releases else "")
+        latest = l.newest_release
+        version = (inst.version if inst else "") or (latest.version if latest else "")
         if version:
             facts.add(self._row("Version", version))
         if tuna:
@@ -136,7 +137,7 @@ class DetailsPage(Adw.NavigationPage):
         src = l.git_url or l.homepage or (inst.url if inst else "")
         if src:
             facts.add(self._row("Source code", src, link=src))
-        commit = origin.get("commit") or (l.releases[0].commit if l.releases else "")
+        commit = origin.get("commit") or (latest.commit if latest else "")
         if commit:
             facts.add(self._row("Commit", commit[:12], copy=commit))
         if origin.get("release"):

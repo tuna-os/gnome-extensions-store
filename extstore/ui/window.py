@@ -779,7 +779,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             self._confirm(f"Install {l.name} Anyway?",
                           f"It doesn't list GNOME {self.store.shell_version} as supported, so it may not start.",
-                          "Install Anyway", lambda: self._install_catalog(l, l.releases[0], True))
+                          "Install Anyway", lambda: self._install_catalog(l, l.release_for(None), True))
             return
         if l.trust == Trust.UNREVIEWED:
             body = ("Nobody has reviewed this extension yet. It will run inside GNOME Shell with the "
