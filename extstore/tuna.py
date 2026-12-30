@@ -433,8 +433,8 @@ def scan_installed() -> list[tuple[Manifest, str, Path]]:
             continue
         for p in sorted(base.glob("*.toml")):
             try:
-                man = parse_manifest(p.read_text(), user=False)
-            except (OSError, InstallError):
+                man = parse_manifest(p.read_text(encoding="utf-8"), user=False)
+            except (OSError, UnicodeDecodeError, InstallError):
                 continue
             if man.id in seen:
                 continue

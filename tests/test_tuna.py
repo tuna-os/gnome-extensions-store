@@ -89,6 +89,14 @@ class Manifests(TunaCase):
         with self.assertRaisesRegex(InstallError, "Not a valid extension id"):
             tuna.remove_files("org.example.Clock\n")
 
+    def test_scan_skips_a_manifest_that_is_not_utf8(self):
+        from extstore import tuna
+        base = tuna.user_dir()
+        base.mkdir(parents=True)
+        (base / "bad.toml").write_bytes(b"\xff\xfe")
+        (base / "good.toml").write_text(MANIFEST, encoding="utf-8")
+        self.assertEqual([p.name for _, _, p in tuna.scan_installed()], ["good.toml"])
+
     def test_system_manifest_may_use_absolute_exec(self):
         from extstore import tuna
         m = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"'),
