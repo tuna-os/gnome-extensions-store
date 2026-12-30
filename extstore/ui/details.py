@@ -120,7 +120,8 @@ class DetailsPage(Adw.NavigationPage):
 
         # --- facts ----------------------------------------------------
         facts = Adw.PreferencesGroup(title="Details")
-        latest = l.newest_release
+        # What Install would download; the newest only when nothing fits ("Install Anyway").
+        latest = l.release_for(self.win.store.shell_version) or l.newest_release
         version = (inst.version if inst else "") or (latest.version if latest else "")
         if version:
             facts.add(self._row("Version", version))

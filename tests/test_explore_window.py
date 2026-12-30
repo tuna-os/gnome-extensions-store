@@ -16,17 +16,19 @@ from extstore.sources.catalog import Catalog, Section  # noqa: E402
 from extstore.store import Store  # noqa: E402
 
 
-def import_window():
+def import_ui(module):
     repo = mock.MagicMock()
-    repo.Adw.ApplicationWindow = object
+    repo.Adw.ApplicationWindow = repo.Adw.NavigationPage = object
     stubs = {"gi": mock.MagicMock(repository=repo), "gi.repository": repo}
     for name in ("dialogs", "tuna_settings", "details", "widgets"):
-        stubs[f"extstore.ui.{name}"] = mock.MagicMock()
+        if name != module:
+            stubs[f"extstore.ui.{name}"] = mock.MagicMock()
     with mock.patch.dict(sys.modules, stubs):
-        return importlib.import_module("extstore.ui.window")
+        return importlib.import_module(f"extstore.ui.{module}")
 
 
-window = import_window()
+window = import_ui("window")
+details = import_ui("details")
 
 FITS = Listing("fits@x.org", "Fits", releases=[Release("1", ["48"])])
 OLD = Listing("old@x.org", "Old", releases=[Release("1", ["45"])])
@@ -149,6 +151,47 @@ class TestExploreWindow(unittest.TestCase):
         self.win._install_catalog = mock.Mock()
         self.win.install_listing(listing)
         self.win._install_catalog.assert_called_once_with(listing, listing.releases[1], True)
+
+    def test_ego_install_records_the_version_for_this_shell(self):
+        listing = Listing("e@x.org", "E", source_kind="ego",
+                          releases=[Release("2", ["49"]), Release("1", ["48"])])
+        self.win.shell = mock.Mock(available=False)
+        self.win._install_ego(listing)
+        with mock.patch.object(window.net, "download_to_file"), \
+                mock.patch.object(window.installer, "install_zip"), \
+                mock.patch.object(window.installer, "save_origin") as save:
+            self.jobs[-1][0]()
+        self.assertEqual(save.call_args.args[1]["version"], "1")
+
+
+class TestDetailsPage(unittest.TestCase):
+    def facts(self, releases, platform="gnome"):
+        page = details.DetailsPage.__new__(details.DetailsPage)
+        page.listing = Listing("a@x.org", "A", releases=releases, platform=platform)
+        page.win = mock.Mock(installed={}, store=Store(shell=mock.Mock(shell_version="48"), cfg=mock.Mock(),
+                                                       platform=platform))
+        page.scroller = mock.Mock()
+        rows = {}
+        page._row = lambda title, value, **kw: rows.__setitem__(title, value)
+        with mock.patch.object(details.installer, "load_origins", return_value={}):
+            page.rebuild()
+        return rows.get("Version"), rows.get("Commit")
+
+    def test_shows_the_release_install_would_download(self):
+        old = Release("1", ["48"], commit="one")
+        newer = {"other shell": ("gnome", Release("2", ["49"], commit="two")),
+                 "other arch": ("tuna", Release("2", ["48"], commit="two", arch="riscv-none"))}
+        for case, (platform, new) in newer.items():
+            with self.subTest(case):
+                self.assertEqual(self.facts([old, new], platform), ("1", "one"))
+
+    def test_shows_the_newest_of_the_compatible_releases(self):
+        releases = [Release("1", ["48"], commit="one"), Release("2", ["48"], commit="two")]
+        self.assertEqual(self.facts(releases), ("2", "two"))
+
+    def test_shows_the_newest_release_when_none_is_compatible(self):
+        releases = [Release("1", ["45"], commit="one"), Release("2", ["46"], commit="two")]
+        self.assertEqual(self.facts(releases), ("2", "two"))
 
 
 if __name__ == "__main__":
