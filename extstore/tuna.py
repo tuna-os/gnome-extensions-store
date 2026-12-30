@@ -26,6 +26,7 @@ import tempfile
 import time
 import tomllib
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -336,7 +337,7 @@ class Inspected:
 def inspect_package(path: str | Path) -> Inspected:
     try:
         zf = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as e:
+    except (zipfile.BadZipFile, OSError, NotImplementedError, EOFError, zlib.error, ValueError) as e:
         raise InstallError("This file isn't a valid zip archive.") from e
     with zf:
         infos = zf.infolist()

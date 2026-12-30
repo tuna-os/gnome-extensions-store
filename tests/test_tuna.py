@@ -142,6 +142,16 @@ class Packages(TunaCase):
             with self.assertRaisesRegex(InstallError, "manifest can't be read", msg=call.__name__):
                 call(z)
 
+    def test_unsupported_zip_version(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        z = self.package()
+        data = bytearray(z.read_bytes())
+        data[data.index(b"PK\x01\x02") + 6] = 255  # central directory: version needed to extract
+        z.write_bytes(data)
+        with self.assertRaisesRegex(InstallError, "valid zip archive"):
+            tuna.inspect_package(z)
+
     def test_damaged_program_leaves_the_installed_copy(self):
         from extstore import tuna
         from extstore.installer import InstallError
