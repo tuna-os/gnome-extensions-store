@@ -617,6 +617,80 @@ class TestCatalogAndStore(Env):
         self.assertEqual(installer.load_origins()[res.uuid]["commit"], f.commit)
 
 
+class TestGitUpdates(Env):
+    """latest_commit() against a real local repository (#103)."""
+
+    def setUp(self):
+        super().setUp()
+        if not shutil.which("git"):
+            self.skipTest("git missing")
+        os.environ.update(EXTSTORE_ALLOW_FILE_GIT="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e",
+                          GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e",
+                          GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.repo = self.tmp / "upstream"
+        shutil.copytree(FIXTURE, self.repo / "ext")
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.git("commit", "-qm", "init")
+        self.git("tag", "-am", "annotated", "v1")
+        self.git("tag", "light")
+        self.git("tag", "both")
+        self.git("checkout", "-qb", "feature/main")
+        self.git("commit", "-qm", "newer", "--allow-empty")
+        self.git("branch", "both")  # a branch and a tag with one name, on different commits
+        self.git("checkout", "-q", "main")
+
+    def git(self, *args):
+        import subprocess
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def parse(self, ref=""):
+        from extstore.sources import gitsource
+        return gitsource.parse(self.repo.as_uri(), ref)
+
+    def assert_latest(self, ref):
+        from extstore.sources import gitsource
+        self.assertEqual(gitsource.latest_commit(self.parse(ref)),
+                         self.git("rev-parse", f"{ref or 'HEAD'}^{{commit}}"))
+
+    def test_annotated_tag(self):
+        self.assert_latest("v1")
+
+    def test_lightweight_tag(self):
+        self.assert_latest("light")
+
+    def test_branch_that_is_the_tail_of_another(self):
+        self.assert_latest("main")
+
+    def test_no_ref(self):
+        self.assert_latest("")
+
+    def test_branch_wins_over_tag_as_in_clone(self):
+        from extstore.sources import gitsource
+        f = gitsource.fetch_clone(self.parse("both"))
+        f.cleanup()
+        self.assertEqual(f.commit, self.git("rev-parse", "refs/heads/both"))
+        self.assertEqual(gitsource.latest_commit(self.parse("both")), f.commit)
+
+    def test_missing_ref_and_pinned_commit(self):
+        from extstore.sources import gitsource
+        head = self.git("rev-parse", "HEAD")
+        for ref in ("nope", head, head[:8]):
+            self.assertEqual(gitsource.latest_commit(self.parse(ref)), "", ref)
+
+    def test_fresh_tag_install_has_no_update(self):
+        from extstore.sources import gitsource
+        from extstore.store import Store
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        st = Store(shell=type("S", (), {"shell_version": "49"})(),
+                   cfg=type("C", (), {"catalogs": [], "use_ego": False})())
+        f = gitsource.fetch_clone(self.parse("v1"))
+        res = st.install_fetched(f, set())
+        f.cleanup()
+        self.assertEqual(st.find_updates([res.uuid]), [])
+
+
 class TestConfig(Env):
     def test_distributor_catalog_replaces_default(self):
         from extstore import config
