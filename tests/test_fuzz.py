@@ -438,6 +438,110 @@ class FuzzManifest(unittest.TestCase):
                 self.check("\n".join(f"{k} = {v}" for k, v in keys.items()))
 
 
+class FuzzEgo(unittest.TestCase):
+    """Records from extensions.gnome.org with values of the wrong type."""
+
+    BAD = (None, True, False, 0, 5, -1, 10 ** 30, 10 ** 5000, 1.5, float("inf"), float("nan"), "", "x",
+           "n/a", "12,000", "\u00b2", "http://[", "<![x", [], [1], ["a"], {}, {"a": 1}, {"47": {"version": []}},
+           {"47": {"version": 10 ** 5000, "pk": "x"}})
+    RECORD = {"uuid": "a@b.c", "name": "A", "description": "D", "creator": "me", "url": "https://x",
+              "link": "/e/1/", "icon": "/i.png", "screenshot": "/s.png", "pk": 1, "downloads": 3,
+              "shell_version_map": {"47": {"version": 2, "pk": 9}}}
+    COMMENT = {"comment": "hi", "author": {"username": "bob"}, "date": {"standard": "d"}, "rating": 4}
+
+    def check_listing(self, l):
+        for value in (l.uuid, l.name, l.summary, l.description, l.author, l.homepage, l.icon, l.git_url,
+                      *l.categories, *(s.url for s in l.screenshots), *(s.caption for s in l.screenshots)):
+            self.assertIsInstance(value, str)
+        self.assertIsInstance(l.popularity, int)
+        str(l.popularity)
+        for r in l.releases:
+            version_key(r.version)
+            for value in (r.version, *r.shell_versions):
+                self.assertIsInstance(value, str)
+        l.supported_shells()
+        ego.newest_upload(l)
+
+    def test_records(self):
+        for key in self.RECORD:
+            for bad in self.BAD:
+                with self.subTest(key=key, bad=type(bad)):
+                    d = {**self.RECORD, key: bad}
+                    if key == "uuid" and not (isinstance(bad, str) and bad):
+                        for parse in (ego.listing_from_json, ego.catalog_entry):
+                            self.assertRaises(ValueError, parse, d)
+                        continue
+                    self.check_listing(ego.listing_from_json(d))
+                    entry = ego.catalog_entry(d)
+                    json.dumps(entry)
+                    self.check_listing(ego.listing_from_entry(entry))
+
+    def test_entries(self):
+        entry = {**ego.catalog_entry(self.RECORD), "categories": ["Panel"]}
+        for key in entry:
+            for bad in self.BAD:
+                with self.subTest(key=key, bad=type(bad)):
+                    e = {**entry, key: bad}
+                    if key == "uuid" and not (isinstance(bad, str) and bad):
+                        self.assertRaises(ValueError, ego.listing_from_entry, e)
+                    else:
+                        self.check_listing(ego.listing_from_entry(e))
+        for bad in self.BAD:
+            for key in ("version", "shell_versions", "ego_version_pk"):
+                e = {**entry, "releases": [{**entry["releases"][0], key: bad}]}
+                self.check_listing(ego.listing_from_entry(e))
+            self.check_listing(ego.listing_from_entry({**entry, "ego": {"downloads": bad}}))
+
+    def test_not_a_record(self):
+        for bad in (None, 5, "x", []):
+            for parse in (ego.listing_from_json, ego.catalog_entry, ego.listing_from_entry):
+                with self.subTest(bad=bad, parse=parse.__name__):
+                    self.assertRaises(ValueError, parse, bad)
+
+    def test_comments(self):
+        for bad in self.BAD:
+            ego.parse_comments(bad)
+            self.assertIsInstance(ego.plain_text(bad), str)
+            for key in self.COMMENT:
+                with self.subTest(key=key, bad=type(bad)):
+                    for c in ego.parse_comments([{**self.COMMENT, key: bad}, bad]):
+                        self.assertIsInstance(c.author + c.text + c.date, str)
+                        self.assertIn(c.stars, range(6))
+
+    def test_random_markup(self):
+        rng = random.Random(104)
+        for _ in range(ITERATIONS):
+            ego.plain_text("".join(rng.choice(("<", ">", "!", "[", "]", "-", "?", "/", "&", "#", ";",
+                                               "p", "br", "CDATA", " ", "x", "\"", "="))
+                                   for _ in range(rng.randint(0, 15))))
+
+    def test_bad_record_is_skipped(self):
+        records = [None, "x", {}, {"uuid": 5}, {"uuid": ["a"]}, self.RECORD]
+        data = {"extensions": records, "numpages": "n/a"}
+        with mock.patch.object(ego, "query_raw", return_value=data):
+            items, pages = ego.query()
+            self.assertEqual(([l.uuid for l in items], pages), (["a@b.c"], 1))
+            items, pages, total = ego.browse()
+            self.assertEqual(([l.uuid for l in items], pages, total), (["a@b.c"], 1, 1))
+        for bad in self.BAD:
+            for data in (bad, {"extensions": bad, "numpages": 1}):
+                with mock.patch.object(ego, "query_raw", return_value=data):
+                    self.assertEqual(ego.query()[0], [])
+                    self.assertEqual(ego.browse()[0], [])
+            with mock.patch.object(ego.net, "fetch_json", return_value=bad):
+                self.assertIsNone(ego.info("a@b.c"))
+
+    def test_reviews(self):
+        for bad in (None, "x", [], {}, {"id": None}, {"id": "n/a"}, {"id": 1.5}, {"id": True}):
+            with self.subTest(bad=bad), mock.patch.object(ego.net, "fetch_json", return_value=bad):
+                self.assertRaises(ego.net.NetError, ego.reviews, "a@b.c")
+        for bad in self.BAD:
+            with self.subTest(bad=type(bad)), mock.patch.object(
+                    ego.net, "fetch_json", side_effect=[{"id": 1, "rating": bad, "rated": bad}, []]):
+                got = ego.reviews("a@b.c")
+                f"{got.average:.1f} {got.count}"
+
+
 class FuzzCatalog(unittest.TestCase):
     def parse(self, **fields):
         return catalog.parse({"format": 1, **fields}, CATALOG_URL)
