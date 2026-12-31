@@ -63,6 +63,52 @@ class TestModel(unittest.TestCase):
         self.assertEqual(listing.supported_shells(), ["²", "48"])
 
 
+class TestNewestRelease(Env):
+    def catalog(self, platform, releases):
+        from extstore.sources import catalog
+        rels = [dict({"shell_versions": ["48"], "download": f"{r['version']}.zip", "sha256": "0" * 64}, **r)
+                for r in releases]
+        return catalog.parse({"format": 1, "extensions": [
+            {"uuid": "a@b.c", "name": "A", "platform": platform, "releases": rels}]},
+            "https://example.org/index.json")
+
+    def test_newest_compatible_release_in_any_order(self):
+        for platform in ("gnome", "tuna"):
+            for order in (["1", "2"], ["2", "1"]):
+                with self.subTest(platform=platform, order=order):
+                    l = self.catalog(platform, [{"version": v} for v in order]).listings[0]
+                    self.assertEqual(l.release_for("48").version, "2")
+                    self.assertEqual(l.release_for(None).version, "2")
+                    self.assertEqual(l.newest_release.version, "2")
+
+    def test_newer_incompatible_release_is_skipped(self):
+        newer = {"gnome": [{"shell_versions": ["49"]}],
+                 "tuna": [{"shell_versions": ["49"]}, {"arch": "riscv-none"}]}
+        for platform, variants in newer.items():
+            for extra in variants:
+                with self.subTest(platform=platform, extra=extra):
+                    l = self.catalog(platform, [{"version": "1"}, dict({"version": "2"}, **extra)]).listings[0]
+                    self.assertEqual(l.release_for("48").version, "1")
+
+    def test_equal_versions_take_the_later_listed(self):
+        for platform in ("gnome", "tuna"):
+            with self.subTest(platform=platform):
+                l = self.catalog(platform, [{"version": "1", "commit": "old"},
+                                            {"version": "1", "commit": "new"}]).listings[0]
+                self.assertEqual(l.release_for("48").commit, "new")
+
+    def test_update_offers_the_newest_release(self):
+        from extstore import installer
+        from extstore.config import Config
+        from extstore.store import Store
+        for platform in ("gnome", "tuna"):
+            with self.subTest(platform=platform):
+                s = Store(shell=type("S", (), {"shell_version": "48"})(), cfg=Config(), platform=platform)
+                s.catalogs = [self.catalog(platform, [{"version": "1"}, {"version": "2"}])]
+                installer.save_origin("a@b.c", {"source": "catalog", "version": "1"})
+                self.assertEqual([u.available for u in s.find_updates(["a@b.c"])], ["2"])
+
+
 class TestLinks(unittest.TestCase):
     def test_forms(self):
         from extstore import links

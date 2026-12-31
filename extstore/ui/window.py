@@ -779,7 +779,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             self._confirm(f"Install {l.name} Anyway?",
                           f"It doesn't list GNOME {self.store.shell_version} as supported, so it may not start.",
-                          "Install Anyway", lambda: self._install_catalog(l, l.releases[0], True))
+                          "Install Anyway", lambda: self._install_catalog(l, l.release_for(None), True))
             return
         if l.trust == Trust.UNREVIEWED:
             body = ("Nobody has reviewed this extension yet. It will run inside GNOME Shell with the "
@@ -822,8 +822,9 @@ class MainWindow(Adw.ApplicationWindow):
                 res = installer.install_zip(path, shell_version=sv, expect_uuid=l.uuid)
             finally:
                 path.unlink(missing_ok=True)
-            installer.save_origin(l.uuid, {"source": "ego", "trust": "ego", "version": l.releases[0].version
-                                           if l.releases else ""})
+            rel = l.release_for(sv)
+            installer.save_origin(l.uuid, {"source": "ego", "trust": "ego",
+                                           "version": rel.version if rel else ""})
             return res
 
         net.run_async(work, lambda res, err: self._installed_cb(l.name, res, err))
