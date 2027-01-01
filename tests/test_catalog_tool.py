@@ -165,7 +165,8 @@ class TestEgoMirror(Env):
 
     def test_snapshot_and_sections(self):
         from extstore.sources import catalog, ego
-        pages = {1: {"extensions": [EGO_RECORD, {"uuid": "bad uuid", "name": "x"}], "numpages": 2},
+        pages = {1: {"extensions": [EGO_RECORD, {"uuid": "bad uuid", "name": "x"},
+                                   {"uuid": 12345, "name": "x"}], "numpages": 2},
                  2: {"extensions": [dict(EGO_RECORD, uuid="caffeine@patapon.info", name="Caffeine",
                                          shell_version_map={})], "numpages": 2}}
         orig = ego.query_raw

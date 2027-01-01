@@ -8,6 +8,7 @@ InstallRemoteExtension, so EGO's review and download path is unchanged.
 from __future__ import annotations
 
 import html.parser
+import math
 import re
 import urllib.parse
 from dataclasses import dataclass
@@ -38,6 +39,8 @@ def _str(v) -> str:
 
 def _int(v) -> int | None:
     """v as an integer that fits in 64 bits, if it is or spells one."""
+    if isinstance(v, float) and not v.is_integer():
+        return None
     try:
         n = int(v) if not isinstance(v, bool) else None
     except (TypeError, ValueError, OverflowError):
@@ -46,14 +49,18 @@ def _int(v) -> int | None:
 
 
 def _float(v) -> float:
+    """v as a finite number, if it is or spells one, else 0."""
     try:
-        return float(v) if not isinstance(v, bool) else 0.0
+        n = float(v) if not isinstance(v, bool) else 0.0
     except (TypeError, ValueError, OverflowError):
         return 0.0
+    return n if math.isfinite(n) else 0.0
 
 
 def _text(v) -> str:
     """A version, which may be a string or a number."""
+    if isinstance(v, float):
+        return str(v) if math.isfinite(v) else ""
     return v if isinstance(v, str) else str(n) if (n := _int(v)) is not None else ""
 
 
@@ -286,8 +293,13 @@ class _Text(html.parser.HTMLParser):
 
 def plain_text(markup: str) -> str:
     p = _Text()
-    p.feed(_str(markup))
-    p.close()
+    try:
+        p.feed(_str(markup))
+        p.close()
+    except (ValueError, AssertionError):
+        # A character reference too long for int(), or on older Pythons a
+        # bad "<![" section: keep what was parsed before it.
+        pass
     return re.sub(r"\n{3,}", "\n\n", "".join(p.parts)).strip()
 
 
@@ -301,7 +313,7 @@ def parse_comments(data: list) -> list[Comment]:
             continue
         out.append(Comment(author=_str(_dict(c.get("author")).get("username")), text=text,
                            date=_str(_dict(c.get("date")).get("standard")),
-                           stars=max(0, min(5, _int(c.get("rating")) or 0)),
+                           stars=max(0, min(5, int(_float(c.get("rating"))))),
                            by_creator=bool(c.get("is_extension_creator"))))
     return out
 
@@ -309,7 +321,7 @@ def parse_comments(data: list) -> list[Comment]:
 def reviews(uuid: str, *, show_all: bool = False) -> Reviews:
     d = _dict(net.fetch_json(f"{BASE}/api/v1/extensions/{urllib.parse.quote(uuid, safe='@')}/"))
     pk = d.get("id")
-    if not isinstance(pk, int) or isinstance(pk, bool):
+    if not isinstance(pk, int) or _int(pk) is None:
         raise net.NetError(f"extensions.gnome.org sent no id for {uuid}")
     params = urllib.parse.urlencode({"pk": pk, "all": "true" if show_all else "false"})
     comments = parse_comments(net.fetch_json(f"{BASE}/comments/all/?{params}"))

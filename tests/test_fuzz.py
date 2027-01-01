@@ -3,6 +3,7 @@
 
 import io
 import json
+import math
 import os
 import random
 import sys
@@ -508,6 +509,36 @@ class FuzzEgo(unittest.TestCase):
                         self.assertIsInstance(c.author + c.text + c.date, str)
                         self.assertIn(c.stars, range(6))
 
+    def test_oversized_character_reference(self):
+        huge = "9" * 5000
+        for bad in (f"&#{huge};", f'<a href="&#{huge};">x</a>'):
+            with self.subTest(bad=bad[:12]):
+                self.assertIsInstance(ego.plain_text(bad), str)
+                got = ego.parse_comments([{"comment": "good"}, {"comment": bad}])
+                self.assertEqual(got[0].text, "good")
+        # Text parsed before the bad reference is kept.
+        self.assertEqual(ego.plain_text(f"<p>kept</p><p>&#{huge};</p>"), "kept")
+
+    def test_numbers_are_not_truncated(self):
+        d = {**self.RECORD, "shell_version_map": {"45": {"version": 1.5, "pk": 1},
+                                                  "46": {"version": 1.7, "pk": 2}}}
+        got = [(r.version, r.shell_versions, r.ego_version_pk) for r in ego.listing_from_json(d).releases]
+        self.assertEqual(got, [("1.5", ["45"], 1), ("1.7", ["46"], 2)])
+        (rel,) = ego.listing_from_entry(
+            {"uuid": "a@b", "releases": [{"version": 1.5, "shell_versions": [45.1, 3.38, 46]}]}).releases
+        self.assertEqual((rel.version, rel.shell_versions), ("1.5", ["45.1", "3.38", "46"]))
+        for bad in (float("inf"), float("nan")):
+            (rel,) = ego.listing_from_entry(
+                {"uuid": "a@b", "releases": [{"version": bad, "shell_versions": [bad]}]}).releases
+            self.assertEqual((rel.version, rel.shell_versions), ("", []))
+        # A fraction is not an id or a count.
+        entry = ego.catalog_entry({**self.RECORD, "pk": 1.5, "downloads": 2.5,
+                                   "shell_version_map": {"47": {"version": 2, "pk": 9.5}}})
+        self.assertEqual((entry["ego"]["pk"], entry["ego"]["downloads"], entry["releases"][0]["ego_version_pk"]),
+                         (None, 0, None))
+        # A fractional rating still counts its whole stars.
+        self.assertEqual(ego.parse_comments([{**self.COMMENT, "rating": 4.5}])[0].stars, 4)
+
     def test_random_markup(self):
         rng = random.Random(104)
         for _ in range(ITERATIONS):
@@ -532,13 +563,14 @@ class FuzzEgo(unittest.TestCase):
                 self.assertIsNone(ego.info("a@b.c"))
 
     def test_reviews(self):
-        for bad in (None, "x", [], {}, {"id": None}, {"id": "n/a"}, {"id": 1.5}, {"id": True}):
+        for bad in (None, "x", [], {}, {"id": None}, {"id": "n/a"}, {"id": 1.5}, {"id": True}, {"id": 10 ** 5000}):
             with self.subTest(bad=bad), mock.patch.object(ego.net, "fetch_json", return_value=bad):
                 self.assertRaises(ego.net.NetError, ego.reviews, "a@b.c")
         for bad in self.BAD:
             with self.subTest(bad=type(bad)), mock.patch.object(
                     ego.net, "fetch_json", side_effect=[{"id": 1, "rating": bad, "rated": bad}, []]):
                 got = ego.reviews("a@b.c")
+                self.assertTrue(math.isfinite(got.average))
                 f"{got.average:.1f} {got.count}"
 
 
