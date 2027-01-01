@@ -399,6 +399,11 @@ class TestCatalogAndStore(Env):
         p.write_text(json.dumps(data))
         return p
 
+    def test_format_bool_is_rejected(self):
+        from extstore.sources import catalog
+        with self.assertRaises(catalog.CatalogError):
+            catalog.parse({"format": True, "extensions": []}, "https://x/index.json")
+
     def test_parse_and_install(self):
         from extstore import config, installer, paths
         from extstore.model import Trust
