@@ -112,7 +112,7 @@ def _clean_entry(e) -> dict:
         "name": _only_str(e.get("name")),
         "homepage": _url(e.get("homepage")),
         "icon": _url(e.get("icon")),
-        "bundled": bool(e.get("bundled")),
+        "bundled": e.get("bundled") is True,
         "categories": _strs(e.get("categories")),
         "capabilities": _strs(e.get("capabilities")),
         "source": {"git": _url(src.get("git")), "subdir": _str(src.get("subdir"))},
