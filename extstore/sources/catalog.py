@@ -130,7 +130,7 @@ def _clean_entry(e) -> dict:
 
 
 def parse(data: dict, url: str, name: str = "") -> Catalog:
-    if not isinstance(data, dict) or data.get("format") != 1:
+    if not isinstance(data, dict) or type(data.get("format")) is not int or data.get("format") != 1:
         raise CatalogError(f"{url} isn't a GNOME Extensions Store catalog (format 1).")
     entries = data.get("extensions", [])
     if not isinstance(entries, list):
