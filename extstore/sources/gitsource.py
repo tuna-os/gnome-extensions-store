@@ -88,6 +88,7 @@ class Fetched:
 
 KNOWN_GITLAB = {"gitlab.com", "gitlab.gnome.org", "gitlab.freedesktop.org", "salsa.debian.org", "invent.kde.org"}
 KNOWN_GITEA = {"codeberg.org", "gitea.com", "git.disroot.org", "git.gay"}
+COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")  # full or abbreviated
 
 
 def parse(url: str, ref: str = "", subdir: str = "", sha256: str = "") -> GitRef:
@@ -102,7 +103,10 @@ def parse(url: str, ref: str = "", subdir: str = "", sha256: str = "") -> GitRef
         url = url[4:]
     if "://" not in url and re.match(r"^[\w.-]+\.[a-z]{2,}/", url):
         url = "https://" + url
-    p = urllib.parse.urlparse(url)
+    try:
+        p = urllib.parse.urlparse(url)
+    except ValueError as e:
+        raise SourceError(f"That isn't a link this app understands: {e}") from e
     if p.scheme == "file" and os.environ.get("EXTSTORE_ALLOW_FILE_GIT") == "1":  # tests and demos only
         return GitRef(url=url, forge="git", host="", ref=ref, subdir=subdir)
     if p.scheme not in ("https", "http", "git"):
@@ -250,10 +254,12 @@ def _release_zip(gref: GitRef, tag: str, name: str, url: str, commit: str, sha25
                         target.write_bytes(zf.read(info))
         f.source_tree = tree
         f.work_dir = tree
-    except installer.InstallError:
+    except (installer.InstallError, *installer.UNPACK_ERRORS) as e:
         shutil.rmtree(tree, ignore_errors=True)
         os.unlink(path)
-        raise
+        if isinstance(e, installer.InstallError):
+            raise
+        raise installer.InstallError(f"The archive can't be unpacked: {e}") from e
     return f
 
 
@@ -336,11 +342,11 @@ def fetch_clone(gref: GitRef) -> Fetched:
     base = [git, "-c", f"protocol.file.allow={file_ok}", "-c", "core.symlinks=false"]
     try:
         args = base + ["clone", "--quiet", "--depth", "1", "--no-recurse-submodules"]
-        if gref.ref and not re.fullmatch(r"[0-9a-f]{7,40}", gref.ref):
+        if gref.ref and not COMMIT_ID.fullmatch(gref.ref):
             args += ["--branch", gref.ref]
         subprocess.run(args + ["--", gref.clone_url, str(dest)], check=True, capture_output=True,
                        timeout=180, env=env)
-        if gref.ref and re.fullmatch(r"[0-9a-f]{7,40}", gref.ref):
+        if gref.ref and COMMIT_ID.fullmatch(gref.ref):
             subprocess.run(base + ["-C", str(dest), "fetch", "--quiet", "--depth", "1", "origin", gref.ref],
                            check=True, capture_output=True, timeout=180, env=env)
             subprocess.run(base + ["-C", str(dest), "checkout", "--quiet", "FETCH_HEAD"],
@@ -431,8 +437,14 @@ def latest_commit(gref: GitRef) -> str:
         c = net.fetch_json(f"{api}/commits?sha={urllib.parse.quote(ref)}&limit=1&stat=false")
         return c[0]["sha"] if c else ""
     git = shutil.which("git")
-    if not git:
+    if not git or COMMIT_ID.fullmatch(gref.ref):  # a commit id is pinned: nothing newer to offer
         return ""
-    out = subprocess.run([git, "ls-remote", gref.clone_url, gref.ref or "HEAD"], capture_output=True,
+    # In the order `clone --branch` resolves a name: the branch, then the tag (^{} is the
+    # commit an annotated tag points to).
+    names = [f"refs/heads/{gref.ref}", f"refs/tags/{gref.ref}^{{}}", f"refs/tags/{gref.ref}"] \
+        if gref.ref else ["HEAD"]
+    out = subprocess.run([git, "ls-remote", gref.clone_url, *names], capture_output=True,
                          text=True, timeout=60, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
-    return out.stdout.split()[0] if out.stdout.strip() else ""
+    # ls-remote matches patterns against the end of a ref's name, so pick by the whole name.
+    found = {name: sha for sha, _, name in (line.partition("\t") for line in out.stdout.splitlines())}
+    return next((found[n] for n in names if n in found), "")

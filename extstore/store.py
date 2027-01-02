@@ -5,6 +5,7 @@ thread, apart from those that talk to the shell (main thread)."""
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass, field
 
 from . import config as config_mod
@@ -12,6 +13,17 @@ from . import desktop, installer, net, tuna
 from .model import Listing, Release, Trust, shell_matches, version_key
 from .sources import catalog as catalog_mod
 from .sources import ego, gitsource
+
+
+def all_section_heading(total: int, shell_version: str | None, all_versions: bool) -> tuple[str, str]:
+    """Title and subtitle of the extensions.gnome.org list at the end of Explore.
+    They name the GNOME version while the list is limited to it."""
+    if shell_version and not all_versions:
+        major = str(shell_version).split(".")[0]
+        title = f"{total:,} for GNOME {major}" if total else f"Extensions for GNOME {major}"
+        return title, "Most downloaded first, with a release for your GNOME version."
+    title = f"All {total:,} on extensions.gnome.org" if total else "All of extensions.gnome.org"
+    return title, "Most downloaded first."
 
 
 @dataclass
@@ -37,6 +49,12 @@ class Store:
     def shell_version(self) -> str | None:
         """GNOME Shell's version, or Tuna's extension API version."""
         return getattr(self.shell, "shell_version", None)
+
+    @property
+    def every_version_default(self) -> bool:
+        """Whether extensions.gnome.org lists start with every GNOME version.
+        They start compatible-only whenever the running version is known."""
+        return not self.shell_version
 
     @property
     def ego_enabled(self) -> bool:
@@ -117,6 +135,26 @@ class Store:
         return ego.browse(text, sort=sort, page=page,
                           shell_version=None if every_version else self.shell_version)
 
+    def explore_lists(self, every_version: bool, recent: list[Listing] | None = None):
+        """Explore's extensions.gnome.org lists: (a browse_ego page, the newest,
+        error). The newest are only asked for when `recent` is None, and stay
+        None if that fails (worker thread)."""
+        popular, errs = ([], 0, 0), []
+        if self.ego_enabled:
+            # Independent queries: one failing leaves the other section.
+            # (extensions.gnome.org's sorts are popularity, downloads,
+            # created, name and relevance; "recent" now answers 404.)
+            try:
+                popular = self.browse_ego("", 1, "downloads", every_version)
+            except net.NetError as e:
+                errs.append(str(e))
+            if recent is None:
+                try:
+                    recent, _ = self.search_ego("", sort="created")
+                except net.NetError as e:
+                    errs.append(str(e))
+        return popular, recent, "; ".join(errs) or None
+
     def upgrade_support(self, installed, target: int) -> list[tuple[object, str]]:
         """For each extension, whether it has a release for GNOME `target`:
         "yes", "no", or "unknown" when nothing lists it (worker thread)."""
@@ -136,6 +174,13 @@ class Store:
 
     def is_compatible(self, listing: Listing) -> bool:
         return self.shell_version is None or listing.release_for(self.shell_version) is not None
+
+    def visible_listings(self, listings: list[Listing], every_version: bool) -> list[Listing]:
+        """What an Explore section shows: while the "Only for GNOME X" switch is
+        on, only what works with this GNOME. Tuna has no switch."""
+        if every_version or self.platform != desktop.GNOME:
+            return listings
+        return [l for l in listings if self.is_compatible(l)]
 
     # --- installing (worker thread) ----------------------------------------
 
@@ -227,7 +272,7 @@ class Store:
                                                   tag, "git", gref=g))
                         continue
                     head = gitsource.latest_commit(g)
-                except (gitsource.SourceError, net.NetError, OSError):
+                except (gitsource.SourceError, net.NetError, OSError, subprocess.SubprocessError):
                     continue
                 if head and o.get("commit") and head != o["commit"]:
                     out.append(UpdateInfo(uuid, name, o["commit"][:8], head[:8], "git", gref=g))

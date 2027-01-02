@@ -81,25 +81,22 @@ class Listing:
     capabilities: list[str] = field(default_factory=list)  # Tuna: what enabling it grants
     bundled: bool = False  # ships inside the desktop itself: nothing to download, off until turned on
 
+    @property
+    def newest_release(self) -> Release | None:
+        """The newest release listed, whether or not it works here."""
+        return _newest(self.releases)
+
     def release_for(self, shell_version: str | None) -> Release | None:
         """Newest release that works here: for GNOME, one that says it works
         with this GNOME Shell; for Tuna, one built for this machine's
         architecture (shell_version is then the extension API version)."""
         if self.platform == "tuna":
             from .desktop import machine
-            for rel in self.releases:
-                if rel.arch in ("", machine()) and (not shell_version or not rel.shell_versions
-                                                    or shell_version in rel.shell_versions):
-                    return rel
-            return None
-        if not self.releases:
-            return None
-        if not shell_version:
-            return self.releases[0]
-        for rel in self.releases:
-            if shell_matches(rel.shell_versions, shell_version):
-                return rel
-        return None
+            return _newest([r for r in self.releases
+                            if r.arch in ("", machine()) and (not shell_version or not r.shell_versions
+                                                              or shell_version in r.shell_versions)])
+        return _newest([r for r in self.releases
+                        if not shell_version or shell_matches(r.shell_versions, shell_version)])
 
     def supported_shells(self) -> list[str]:
         seen: list[str] = []
@@ -108,6 +105,12 @@ class Listing:
                 if v not in seen:
                     seen.append(v)
         return sorted(seen, key=version_key, reverse=True)
+
+
+def _newest(releases: list[Release]) -> Release | None:
+    """The highest version, in any list order. Of equal versions the later
+    listed wins: the submission tool appends new commits."""
+    return max(reversed(releases), key=lambda r: version_key(r.version), default=None)
 
 
 def shell_major(shell_version: str) -> str:
@@ -135,7 +138,11 @@ def shell_matches(declared: list[str], shell_version: str) -> bool:
 def version_key(v: str):
     out = []
     for part in re.split(r"[.\-]", str(v)):
-        out.append((0, int(part)) if part.isdigit() else (1, part))
+        try:
+            # isdigit() also accepts characters such as '²' that int() rejects
+            out.append((0, int(part)) if part.isdecimal() else (1, part))
+        except ValueError:  # more digits than int() is willing to convert
+            out.append((1, part))
     return out
 
 

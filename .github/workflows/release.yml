@@ -23,10 +23,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
       - run: python -m unittest discover -s tests -v
@@ -37,7 +37,7 @@ jobs:
     outputs:
       tag: ${{ steps.next.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -63,7 +63,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Some runner hosts' overlayfs cannot rename image-layer directories, which
@@ -79,7 +79,7 @@ jobs:
           sed -i "s/__version__ = \".*\"/__version__ = \"$v\"/" extstore/__init__.py
           sed -i "s|<releases>|<releases>\n    <release version=\"$v\" date=\"$(date -u +%F)\"/>|" data/$APP_ID.metainfo.xml
       - name: Build
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: build-aux/org.tunaos.ExtensionsStore.json
           cache-key: flatpak-${{ matrix.arch }}-${{ hashFiles('build-aux/*.json') }}
@@ -91,7 +91,7 @@ jobs:
           # The built commit is on app/<id>/<arch>/master in ./repo.
           ostree --repo=repo checkout -U "app/${APP_ID}/${{ matrix.arch }}/master" tree
           tar -C tree/files -czf "gnome-extensions-store-${{ matrix.arch }}.tar.gz" .
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.arch }}
           path: |
@@ -108,13 +108,18 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
     container:
-      image: ghcr.io/pkgforge-dev/archlinux:latest
+      image: ghcr.io/pkgforge-dev/archlinux:latest@sha256:020f3261324b2c17f00a4c85aebebc555a23c1fcfa6cf31fb24edb1cd4bc7178
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Preparing Container
         uses: pkgforge-dev/anylinux-setup-action@b2d1ce4216f71162e00ae58fa11ee9aeb723d0d5 # v5
+        # The action downloads its tools from a branch by default; pin them.
+        env:
+          QUICK_SHARUN: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/7f618522b626f7b0d0720a14984f1c54ac50758a/useful-tools/quick-sharun.sh
+          DEBLOATED_PACKAGES: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/7f618522b626f7b0d0720a14984f1c54ac50758a/useful-tools/get-debloated-pkgs.sh
+          MAKE_AUR_PACKAGE: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/7f618522b626f7b0d0720a14984f1c54ac50758a/useful-tools/make-aur-package.sh
       - name: Stamp the version
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -128,7 +133,7 @@ jobs:
       - name: Make AppImage
         run: sh ./build-aux/appimage/make-appimage.sh
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AppImage-${{ matrix.arch }}
           path: dist
@@ -136,34 +141,43 @@ jobs:
   release:
     name: Publish the release
     needs: [version, build, appimage]
+    # The AppImage is an extra: if it fails, the Flatpak still ships.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
           merge-multiple: true
-      - uses: actions/download-artifact@v8
+      # Kept apart so nothing here can overwrite the Flatpak files above.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.appimage.result == 'success'
         with:
           pattern: AppImage-*
+          path: appimage
           merge-multiple: true
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" ./*.tar.gz ./*.flatpak ./*.AppImage ./*.AppImage.zsync --repo "$GITHUB_REPOSITORY" \
+          files=(./*.tar.gz ./*.flatpak)
+          if [ -d appimage ]; then files+=(appimage/*.AppImage appimage/*.AppImage.zsync); fi
+          gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
   flatpark:
     name: Tell FlatPark
     needs: [version, release]
+    # Without this, a failed AppImage job would skip this one too.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     # A FlatPark hiccup should never fail a release. The first run, before the
     # app is listed there, is refused with a 404 and that is expected.
     continue-on-error: true
     steps:
-      - uses: flatpark/publish-action@v1
+      - uses: flatpark/publish-action@b67fca1b80b095541bc011967e0a35292bed14d8 # v1.0.2
         with:
           app-id: org.tunaos.ExtensionsStore
           tag: ${{ needs.version.outputs.tag }}

@@ -41,6 +41,13 @@ class LinkError(ValueError):
     pass
 
 
+def _url_scheme(url: str, arg: str) -> str:
+    try:
+        return urllib.parse.urlparse(url).scheme
+    except ValueError as e:  # e.g. "http://[" (invalid IPv6 host)
+        raise LinkError(f"GNOME Extensions Store doesn't understand this link: {arg}") from e
+
+
 def parse(arg: str) -> LinkAction:
     arg = arg.strip()
     if not arg:
@@ -75,7 +82,7 @@ def parse(arg: str) -> LinkAction:
                 return LinkAction("install-git", q["git"], ref=q.get("ref", ""), subdir=q.get("subdir", ""))
             if q.get("zip"):
                 z = q["zip"]
-                if urllib.parse.urlparse(z).scheme != "https":
+                if _url_scheme(z, arg) != "https":
                     raise LinkError("Zip links must use https.")
                 sha = q.get("sha256", "")
                 if sha and not SHA256_RE.fullmatch(sha):
@@ -85,7 +92,7 @@ def parse(arg: str) -> LinkAction:
         if verb == "extension" and len(parts) >= 2:
             return LinkAction("show", urllib.parse.unquote(parts[1]))
         if verb == "catalog" and q.get("url"):
-            if urllib.parse.urlparse(q["url"]).scheme != "https":
+            if _url_scheme(q["url"], arg) != "https":
                 raise LinkError("Catalogs must use https.")
             return LinkAction("add-catalog", q["url"])
         raise LinkError(f"GNOME Extensions Store doesn't understand this link: {arg}")

@@ -5,6 +5,7 @@ back on the GTK main loop through run_async's callback."""
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -88,15 +89,27 @@ def _check_scheme(url: str) -> None:
         raise NetError(f"Unsupported address: {url}")  # pragma: no mutate -- error wording only
 
 
+def _check_length(url: str, resp, received: int) -> None:
+    """http.client reports a body cut short of Content-Length as a normal end."""
+    headers = getattr(resp, "headers", None)
+    if headers is None or "chunked" in headers.get("Transfer-Encoding", "").lower():
+        return
+    expected = headers.get("Content-Length", "").strip()
+    if expected.isdecimal() and int(expected) != received:
+        raise NetError(f"{url} sent {received} of {expected} bytes")
+
+
 def fetch_bytes(url: str, *, headers: dict | None = None, timeout: int = 30,
                 limit: int = MAX_DOWNLOAD) -> bytes:
     _check_scheme(url)
     try:
         with urllib.request.urlopen(_request(url, headers), timeout=timeout) as resp:
             data = resp.read(limit + 1)
+            if len(data) <= limit:
+                _check_length(url, resp, len(data))
     except urllib.error.HTTPError as e:
         raise _rate_limited(url, e) or NetError(f"{url} answered {e.code}") from e
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         raise NetError(f"Couldn't reach {urllib.parse.urlparse(url).hostname or url}: {e}") from e
     if len(data) > limit:
         raise NetError(f"{url} is larger than {limit // (1024 * 1024)} MB")
@@ -147,13 +160,14 @@ def download_to_file(url: str, *, sha256: str | None = None, suffix: str = "") -
                     raise NetError(f"{url} is larger than {MAX_DOWNLOAD // (1024 * 1024)} MB")
                 h.update(chunk)
                 out.write(chunk)
+            _check_length(url, resp, total)
     except urllib.error.HTTPError as e:
         os.unlink(name)
         raise NetError(f"{url} answered {e.code}") from e
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         os.unlink(name)
         raise NetError(f"Download failed: {e}") from e
-    except NetError:
+    except BaseException:
         os.unlink(name)
         raise
     if sha256 and h.hexdigest().lower() != sha256.lower():
