@@ -79,6 +79,24 @@ class Manifests(TunaCase):
         with self.assertRaisesRegex(InstallError, "nested too deeply"):
             tuna.parse_manifest("x = " + "[" * 5000 + "]" * 5000)
 
+    def test_rejects_id_with_trailing_newline(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        # The id and exec agree, so only the id check can refuse this one.
+        text = MANIFEST.replace("org.example.Clock", r"org.example.Clock\n")
+        with self.assertRaisesRegex(InstallError, "no valid id"):
+            tuna.parse_manifest(text)
+        with self.assertRaisesRegex(InstallError, "Not a valid extension id"):
+            tuna.remove_files("org.example.Clock\n")
+
+    def test_scan_skips_a_manifest_that_is_not_utf8(self):
+        from extstore import tuna
+        base = tuna.user_dir()
+        base.mkdir(parents=True)
+        (base / "bad.toml").write_bytes(b"\xff\xfe")
+        (base / "good.toml").write_text(MANIFEST, encoding="utf-8")
+        self.assertEqual([p.name for _, _, p in tuna.scan_installed()], ["good.toml"])
+
     def test_system_manifest_may_use_absolute_exec(self):
         from extstore import tuna
         m = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"'),
@@ -116,6 +134,42 @@ class Packages(TunaCase):
                 tuna.install_package(self.package(files=files))
         with self.assertRaises(InstallError):
             tuna.install_package(self.package(), expect_id="org.example.Other")
+
+    def damage(self, z, original):
+        """Overwrite a stored member's bytes, leaving its CRC stale."""
+        data = z.read_bytes()
+        self.assertIn(original, data)
+        z.write_bytes(data.replace(original, b"X" * len(original), 1))
+        return z
+
+    def test_damaged_manifest(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        z = self.damage(self.package(), b'name = "Clock"')
+        for call in (tuna.inspect_package, tuna.install_package):
+            with self.assertRaisesRegex(InstallError, "manifest can't be read", msg=call.__name__):
+                call(z)
+
+    def test_unsupported_zip_version(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        z = self.package()
+        data = bytearray(z.read_bytes())
+        data[data.index(b"PK\x01\x02") + 6] = 255  # central directory: version needed to extract
+        z.write_bytes(data)
+        with self.assertRaisesRegex(InstallError, "valid zip archive"):
+            tuna.inspect_package(z)
+
+    def test_damaged_program_leaves_the_installed_copy(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        tuna.install_package(self.package())
+        z = self.damage(self.package(), b"#!/bin/sh")
+        with self.assertRaisesRegex(InstallError, "can't be unpacked"):
+            tuna.install_package(z)
+        base = tuna.user_dir()
+        self.assertEqual(sorted(p.name for p in base.iterdir()), ["org.example.Clock", "org.example.Clock.toml"])
+        self.assertEqual((base / "org.example.Clock" / "clock").read_text(), "#!/bin/sh\nexit 0\n")
 
     def test_gnome_installer_explains_a_tuna_package(self):
         from extstore import installer
@@ -237,10 +291,176 @@ class Bundled(TunaCase):
         self.assertEqual(x["icon"], "shots/org.example.Clock/icon-own.png")
 
 
-class SettingsTable(unittest.TestCase):
+class SettingsTable(TunaCase):
     def test_settings_table_is_accepted(self):
         from extstore import tuna
         m = tuna.parse_manifest(
             'id = "org.example.Clock"\nname = "Clock"\nexec = "org.example.Clock/run"\napi = 1\n'
             '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nkey = "k"\ntitle = "T"\n')
         self.assertEqual(m.id, "org.example.Clock")
+
+    def test_valid_settings_rows_are_accepted(self):
+        from extstore import tuna
+        valid = [
+            (
+                '[settings]\nschema = "org.example.clock"\n[[settings.row]]\n'
+                'key = "mode"\ntitle = "Mode"\nsubtitle = "Pick one"\ngroup = "General"\n'
+                'widget = "combo"\n'
+                'choices = [{ value = "a", label = "A" }, { value = "b", label = "B" }]\n'
+            ),
+            '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nwidget = "command-list"\ntitle = "Commands"\n',
+            '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nwidget = "command-list"\n',
+            '[settings]\n[[settings.row]]\nkey = "interval"\ntitle = "Interval"\nwidget = "spin"\nmin = 0\nmax = 60.5\nstep = 0.5\n',
+            '[settings]\n[[settings.row]]\nkey = "on"\nwidget = "switch"\n',
+            '[settings]\n[[settings.row]]\nkey = "label"\nwidget = "entry"\n',
+            '[settings]\n[[settings.row]]\nkey = "items"\nwidget = "string-list"\n',
+        ]
+        for section in valid:
+            with self.subTest(section=section):
+                m = tuna.parse_manifest(MANIFEST + section)
+                self.assertEqual(m.id, "org.example.Clock")
+
+    def test_rejects_malformed_settings_rows(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        bad = [
+            '[settings]\nextra = 1\n',
+            '[settings]\nrow = [1]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = [1]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = "abc"\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ value = "a" }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ label = "A" }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ value = 1, label = "A" }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\nchoices = [{ value = "a", label = "A", extra = 1 }]\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nsurprise = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nwidget = "slider"\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nwidget = ""\n',
+            '[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nwidget = 1\n',
+            '[settings]\n[[settings.row]]\ntitle = "Missing key"\n',
+            '[settings]\n[[settings.row]]\nkey = ""\ntitle = "Empty key"\n',
+            '[settings]\n[[settings.row]]\nkey = 1\ntitle = "Int key"\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\ntitle = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nsubtitle = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\ngroup = 1\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nmin = "0"\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nmax = true\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nstep = nan\n',
+            '[settings]\n[[settings.row]]\nkey = "k"\nmin = inf\n',
+        ]
+        for section in bad:
+            with self.subTest(section=section):
+                with self.assertRaises(InstallError):
+                    tuna.parse_manifest(MANIFEST + section)
+
+    def test_inspect_package_rejects_malformed_choices(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        for choices in ("[1]", '"abc"', "1"):
+            manifest = MANIFEST + f'[settings]\n[[settings.row]]\nkey = "mode"\ntitle = "Mode"\nchoices = {choices}\n'
+            with self.subTest(choices=choices):
+                with self.assertRaises(InstallError):
+                    tuna.inspect_package(self.package(manifest=manifest))
+
+
+class CurrentContract(unittest.TestCase):
+    BASE = 'id = "org.example.Clock"\nname = "Clock"\nexec = "/usr/libexec/tuna-extensions/clock"\napi = 1\n'
+
+    def test_accepts_new_capabilities(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+
+        for cap in ("set-clipboard", "decorate-shell", "read-system-status"):
+            self.assertTrue(tuna.CAPABILITIES.get(cap))
+            self.assertEqual(tuna.parse_manifest(self.BASE + f'capabilities = ["{cap}"]\n', user=False).capabilities, [cap])
+
+        m = tuna.parse_manifest(self.BASE + 'capabilities = ["add-search-provider"]\nsearch-prefix = "ck "\n', user=False)
+        self.assertEqual((m.capabilities, m.search_prefix), (["add-search-provider"], "ck "))
+
+        for bad in (
+            'capabilities = ["add-search-provider"]\n',
+            'search-prefix = "ck "\n',
+            'capabilities = ["add-search-provider"]\nsearch-prefix = "c "\n',
+            'capabilities = ["add-search-provider"]\nsearch-prefix = "ck"\n',
+            'capabilities = ["add-search-provider"]\nsearch-prefix = "CK "\n',
+            'capabilities = ["unknown-cap"]\n',
+        ):
+            with self.assertRaises(InstallError, msg=bad):
+                tuna.parse_manifest(self.BASE + bad, user=False)
+
+    def test_accepts_and_validates_sandbox(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+
+        m = tuna.parse_manifest(
+            self.BASE + '[sandbox]\nfs-read = ["~/.config/dconf", "/etc/foo"]\nfs-write = ["$XDG_RUNTIME_DIR/dconf"]\n'
+            'net-connect = ["127.0.0.1:8384", "[::1]:80"]\ndbus-talk = ["org.bluez", "org.gnome.SessionManager"]\n',
+            user=False,
+        )
+        self.assertEqual(m.sandbox["net-connect"], ["127.0.0.1:8384", "[::1]:80"])
+        self.assertEqual(tuna.parse_manifest(self.BASE + "[sandbox]\n", user=False).sandbox, {})
+        self.assertEqual(tuna.parse_manifest(self.BASE + "[sandbox]\ndbus-talk = []\n", user=False).sandbox["dbus-talk"], [])
+
+        for bad in (
+            "sandbox = false\n", "[sandbox]\ntypo = []\n", '[sandbox]\nfs-read = "relative"\n',
+            '[sandbox]\nfs-read = ["relative"]\n', '[sandbox]\nfs-read = ["/a/../b"]\n', '[sandbox]\nfs-write = ["/"]\n',
+            '[sandbox]\nnet-connect = ["host"]\n', '[sandbox]\nnet-connect = ["h:0"]\n', '[sandbox]\nnet-connect = ["h:65536"]\n',
+            '[sandbox]\ndbus-talk = [""]\n', '[sandbox]\ndbus-talk = ["UPower"]\n', '[sandbox]\ndbus-talk = ["org.freedesktop.*"]\n',
+            '[sandbox]\ndbus-talk = ["org.1password"]\n', '[sandbox]\ndbus-talk = [":1.5"]\n',
+            '[sandbox]\ndbus-talk = ["org.freedesktop.systemd1"]\n', '[sandbox]\ndbus-talk = ["org.freedesktop.Flatpak"]\n',
+            '[sandbox]\ndbus-talk = [' + ", ".join(['"a.b"'] * 33) + "]\n",
+        ):
+            with self.assertRaises(InstallError, msg=bad):
+                tuna.parse_manifest(self.BASE + bad, user=False)
+
+    def test_accepts_and_validates_screenshots(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+
+        m = tuna.parse_manifest(
+            self.BASE + '[[screenshot]]\nfile = "org.example.Clock/menu.png"\ncaption = "Clock menu"\n'
+            '[[screenshot]]\nfile = "org.example.Clock/tile.png"\ncaption = "Clock tile"\n',
+            user=False,
+        )
+        self.assertEqual(len(m.screenshots), 2)
+
+        for bad in (
+            'screenshot = "not-a-list"\n', '[[screenshot]]\nfile = "a.png"\ncaption = "c"\nextra = 1\n',
+            '[[screenshot]]\nfile = "/etc/passwd.png"\ncaption = "c"\n', '[[screenshot]]\nfile = "../x.png"\ncaption = "c"\n',
+            '[[screenshot]]\nfile = "./x.png"\ncaption = "c"\n', '[[screenshot]]\nfile = "a/../../x.png"\ncaption = "c"\n',
+            '[[screenshot]]\nfile = "x.jpg"\ncaption = "c"\n', '[[screenshot]]\nfile = ".png"\ncaption = "c"\n',
+            '[[screenshot]]\nfile = "x.png"\ncaption = " "\n', '[[screenshot]]\nfile = "x.png"\n',
+            '[[screenshot]]\ncaption = "c"\n', '[[screenshot]]\nfile = "x.png"\ncaption = "' + ("a" * 129) + '"\n',
+            '[[screenshot]]\nfile = "x.png"\ncaption = "c"\n' * 9,
+        ):
+            with self.assertRaises(InstallError, msg=bad):
+                tuna.parse_manifest(self.BASE + bad, user=False)
+
+    def test_shipped_manifest_fixtures(self):
+        from extstore import tuna
+
+        power_status = (
+            'id = "org.tuna.extensions.PowerStatus"\nname = "Power Status"\n'
+            'description = "A yellow restart icon while an update waits"\n'
+            'exec = "/usr/libexec/tuna-extensions/tuna-ext-power-status"\napi = 1\n'
+            'capabilities = ["add-panel-menu", "decorate-shell", "read-system-status"]\n'
+            'license = "GPL-3.0-or-later"\ngnome-uuid = ["power-status-color@projectbluefin.io"]\n'
+            '[settings]\nschema = "org.tuna.extensions.power-status"\n[[settings.row]]\nkey = "power-button"\n'
+            'title = "Mark the Power Button"\n'
+            '[sandbox]\nfs-read = ["~/.config/dconf"]\nfs-write = ["$XDG_RUNTIME_DIR/dconf"]\n'
+            'dbus-talk = ["org.gnome.SessionManager"]\n'
+            '[[screenshot]]\nfile = "org.tuna.extensions.PowerStatus/menu.png"\n'
+            'caption = "A yellow restart icon once an update is staged"\n'
+        )
+        tailscale = (
+            'id = "org.tuna.extensions.Tailscale"\nname = "Tailscale"\n'
+            'description = "Show Tailscale\'s status in the top bar"\n'
+            'exec = "/usr/libexec/tuna-extensions/tuna-ext-tailscale"\napi = 1\n'
+            'capabilities = ["add-indicator", "add-quick-settings-toggle", "send-notification", "set-clipboard", "supersede-tray-items"]\n'
+            'license = "GPL-3.0-or-later"\ngnome-uuid = ["tailscale-gnome-qs@tailscale-qs.github.io"]\n'
+            '[[supersedes-tray-item]]\nid = "tailscale"\nprocess = "tailscale"\n'
+            '[[screenshot]]\nfile = "org.tuna.extensions.Tailscale/menu.png"\n'
+            'caption = "Exit nodes, devices, preferences, profiles and tailnet files in Quick Settings"\n'
+        )
+        for text in (power_status, tailscale):
+            self.assertTrue(tuna.parse_manifest(text, user=False).screenshots)

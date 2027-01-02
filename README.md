@@ -42,13 +42,13 @@ Search across every catalog, and extensions.gnome.org when it's turned on, with 
   <img src="docs/screenshots/06-search.png" alt="Search">
 </picture>
 
-### Every extension on extensions.gnome.org
+### Extensions for your GNOME version
 
-The end of Explore lists every extension on extensions.gnome.org, most downloaded first, loading more as you scroll. A switch narrows it to the ones with a release for your GNOME version.
+The "Only for GNOME" switch at the top of Explore is on by default: the curated and catalog sections, and the lists from extensions.gnome.org, show what has a release for your GNOME version. Turn it off to see extensions for other versions too. Explore ends with the list from extensions.gnome.org, most downloaded first, loading more as you scroll.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/07-all.png">
-  <img src="docs/screenshots/07-all.png" alt="Every extension on extensions.gnome.org, with Show More">
+  <img src="docs/screenshots/07-all.png" alt="Extensions for your GNOME version, most downloaded first, with Show More">
 </picture>
 
 ### Install from a git link

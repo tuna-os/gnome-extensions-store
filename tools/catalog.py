@@ -294,7 +294,7 @@ def cmd_ego_snapshot(a) -> int:
         if a.max_pages:
             pages = min(pages, a.max_pages)
         for d in data.get("extensions", []):
-            if isinstance(d, dict) and d.get("uuid") and UUID_RE.match(str(d["uuid"])):
+            if isinstance(d, dict) and isinstance(d.get("uuid"), str) and UUID_RE.match(d["uuid"]):
                 entries.setdefault(d["uuid"], ego.catalog_entry(d))
         print(f"page {page}/{pages}: {len(entries)} extensions so far")
         page += 1

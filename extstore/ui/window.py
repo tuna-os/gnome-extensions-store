@@ -12,7 +12,7 @@ from ..model import Listing, Trust
 from ..shellbridge import ShellBridge
 from ..tunabridge import TunaBridge
 from ..sources import ego, gitsource
-from ..store import Store, UpdateInfo
+from ..store import Store, UpdateInfo, all_section_heading
 from . import dialogs
 from . import tuna_settings as settings_ui
 from .details import DetailsPage, listing_for_installed
@@ -30,11 +30,15 @@ class MainWindow(Adw.ApplicationWindow):
         self.updates: list[UpdateInfo] = []
         self._search_id = 0
         self.search_sort = "popularity"
-        # The full extensions.gnome.org list shows every extension unless the
-        # person narrows it to ones with a release for their GNOME.
-        self.all_versions = True
+        # The extensions.gnome.org lists start with the extensions that have a
+        # release for this GNOME; the "Only for GNOME X" switch widens them.
+        self.all_versions = self.store.every_version_default
         self.all_section: Gtk.Widget | None = None
         self._refresh_pending = False
+        self._home_id = 0
+        self._home_versions = self.all_versions  # what Explore was last built for
+        self._home_loading = False  # a reload() hasn't been shown yet
+        self._home_recent = None  # the newest extensions, once loaded; kept for rebuilds
 
         self.toasts = Adw.ToastOverlay()
         self.nav = Adw.NavigationView()
@@ -172,27 +176,33 @@ class MainWindow(Adw.ApplicationWindow):
 
     def reload(self, force: bool = False):
         self.explore.set_visible_child_name("loading")
+        self._home_loading = True
+        self._fetch_explore(max_age=0 if force else 3600)
+        self.check_updates()
+
+    def _fetch_explore(self, recent=None, max_age=None):
+        """Fetch what Explore shows and build it. With max_age, the catalogs
+        too. A newer fetch replaces this one."""
+        self._home_id += 1
+        hid = self._home_id
+        every = self._home_versions = self.all_versions
 
         def work():
-            self.store.refresh_catalogs(max_age=0 if force else 3600)
-            popular, recent = [], []
-            errs = []
-            if self.store.ego_enabled:
-                # Independent queries: one failing leaves the other section.
-                # (extensions.gnome.org's sorts are popularity, downloads,
-                # created, name and relevance; "recent" now answers 404.)
-                try:
-                    popular = self.store.browse_ego("", 1, "downloads", self.all_versions)
-                except net.NetError as e:
-                    errs.append(str(e))
-                try:
-                    recent, _ = self.store.search_ego("", sort="created")
-                except net.NetError as e:
-                    errs.append(str(e))
-            return popular or ([], 0, 0), recent, "; ".join(errs) or None
+            if max_age is not None:
+                self.store.refresh_catalogs(max_age=max_age)
+            return self.store.explore_lists(every, recent)
 
-        net.run_async(work, self._loaded)
-        self.check_updates()
+        def done(res, err):
+            if hid != self._home_id:
+                return
+            lists = res or (([], 0, 0), recent, str(err))
+            if every != self.all_versions:  # switched while this was loading
+                self._fetch_explore(lists[1])
+                return
+            self._home_loading = False
+            self._loaded(*lists)
+
+        net.run_async(work, done)
 
     def _queue_refresh(self):
         if self._refresh_pending:
@@ -234,9 +244,33 @@ class MainWindow(Adw.ApplicationWindow):
 
     # --- Explore ----------------------------------------------------------
 
-    def _loaded(self, res, err):
-        everything, recent, ego_err = res if res else (([], 0, 0), [], str(err))
+    def _version_switch(self) -> Gtk.Widget:
+        major = str(self.store.shell_version).split(".")[0]
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        row.append(Gtk.Label(label=f"Only for GNOME {major}"))
+        sw = Gtk.Switch(active=not self.all_versions, valign=Gtk.Align.CENTER)
+        sw.update_property([Gtk.AccessibleProperty.LABEL], [f"Only extensions for GNOME {major}"])
+
+        def flipped(s, _p):
+            self.all_versions = not s.get_active()
+            s.set_sensitive(False)
+            self._rebuild_explore()
+
+        sw.connect("notify::active", flipped)
+        row.append(sw)
+        return row
+
+    def _rebuild_explore(self):
+        """Explore again for the switch's new position. The curated sections
+        follow it even when extensions.gnome.org can't be reached. A pending
+        reload() isn't replaced: it follows the switch when it finishes."""
+        if not self._home_loading:
+            self._fetch_explore(self._home_recent)
+
+    def _loaded(self, everything, recent, ego_err):
         popular = everything[0]
+        self._home_recent = recent
+        recent = recent or []
         problems = list(self.store.catalog_errors)
         if ego_err:
             problems.append(f"extensions.gnome.org: {ego_err}")
@@ -253,11 +287,16 @@ class MainWindow(Adw.ApplicationWindow):
             if l.uuid not in by_uuid or by_uuid[l.uuid].source_kind == "ego":
                 by_uuid[l.uuid] = l
         shown_any = False
+        if self.store.platform == desktop.GNOME and self.store.shell_version:
+            box.append(self._version_switch())
+
+        def visible(items):
+            return self.store.visible_listings(items, self._home_versions)
 
         for cat in self.store.catalogs:
             sectioned = set()
             for sec in cat.sections:
-                items = [by_uuid[u] for u in sec.uuids if u in by_uuid]
+                items = visible([by_uuid[u] for u in sec.uuids if u in by_uuid])
                 if not items:
                     continue
                 shown_any = True
@@ -267,11 +306,12 @@ class MainWindow(Adw.ApplicationWindow):
                     box.append(self._section(sec.title, items, sec.subtitle))
                 sectioned.update(l.uuid for l in items)
             # Only what no section above already shows.
-            listed = [l for l in self.store.own_listings(cat) if l.uuid not in sectioned]
+            listed = visible([l for l in self.store.own_listings(cat) if l.uuid not in sectioned])
             if listed:
                 shown_any = True
                 box.append(self._section(f"Beyond extensions.gnome.org: {cat.name}", listed,
                                          "Extensions this catalog lists itself, with pinned downloads"))
+        recent = visible(recent)
         if recent:
             shown_any = True
             box.append(self._section("New on extensions.gnome.org", recent[:12]))
@@ -279,7 +319,11 @@ class MainWindow(Adw.ApplicationWindow):
             shown_any = True
             box.append(self._all_section(*everything))
 
-        if not shown_any:
+        if not shown_any and len(visible(list(by_uuid.values()))) < len(by_uuid):
+            major = str(self.store.shell_version).split(".")[0]
+            box.append(status_page("application-x-addon-symbolic", f"Nothing Listed for GNOME {major}",
+                                   "Turn off the switch above to see extensions for other versions."))
+        elif not shown_any:
             btn = Gtk.Button(label="Install from a Link…" if not self.tuna else "Install from a Package…",
                              halign=Gtk.Align.CENTER)
             btn.add_css_class("pill")
@@ -320,58 +364,26 @@ class MainWindow(Adw.ApplicationWindow):
         return box
 
     def _all_section(self, first, numpages, total) -> Gtk.Widget:
-        """Every extension on extensions.gnome.org, most popular first, a page
-        at a time."""
+        """The extensions.gnome.org list, most popular first, a page at a time.
+        It holds the extensions with a release for this GNOME version until
+        the switch at the top of Explore widens it to every extension."""
         holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        sub = "Most downloaded first."
-        toggle = None
-        if self.store.shell_version:
-            major = str(self.store.shell_version).split(".")[0]
-            toggle = Gtk.Switch(active=not self.all_versions, valign=Gtk.Align.CENTER)
-            toggle.update_property([Gtk.AccessibleProperty.LABEL], [f"Only extensions for GNOME {major}"])
-
-            def flipped(sw, _p):
-                self.all_versions = not sw.get_active()
-                sw.set_sensitive(False)
-
-                def done(res, err):
-                    sw.set_sensitive(True)
-                    if err or not res:
-                        self.toast(f"Couldn't load extensions.gnome.org: {err}")
-                        return
-                    parent = holder.get_parent()
-                    if parent is not None:
-                        parent.insert_child_after(self._all_section(*res), holder)
-                        parent.remove(holder)
-
-                net.run_async(self.store.browse_ego, done, "", 1, "downloads", self.all_versions)
-
-            toggle.connect("notify::active", flipped)
-            row = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
-            row.append(Gtk.Label(label=f"Only for GNOME {major}"))
-            row.append(toggle)
-            toggle = row
+        heading, sub = all_section_heading(total, self.store.shell_version, self._home_versions)
         self.all_section = holder
-        holder.append(self._paged_section(f"All {total:,} on extensions.gnome.org" if total
-                                          else "All of extensions.gnome.org",
-                                          "", "downloads", first, numpages, total, sub, toggle,
-                                          scroller=self.explore_content))
+        holder.append(self._paged_section(heading, "", "downloads", first, numpages, total, sub,
+                                          scroller=self.explore_content, every_version=self._home_versions))
         return holder
 
     def _paged_section(self, title, text, sort, first, numpages, total, subtitle="",
-                       suffix=None, scroller=None) -> Gtk.Widget:
+                       scroller=None, every_version=None) -> Gtk.Widget:
         """A section that pages through every extensions.gnome.org match with
         a Show More button, and loads the next page by itself when the
         scroller reaches the bottom."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        head = Gtk.Box(spacing=12)
-        t = Gtk.Label(label=title, xalign=0, hexpand=True)
+        t = Gtk.Label(label=title, xalign=0)
         t.add_css_class("title-3")
         t.add_css_class("section-title")
-        head.append(t)
-        if suffix is not None:
-            head.append(suffix)
-        box.append(head)
+        box.append(t)
         count = Gtk.Label(xalign=0)
         count.add_css_class("dim-label")
         box.append(count)
@@ -382,6 +394,7 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(more)
         shown: set[str] = set()
         state = {"page": 1, "pages": numpages}
+        every = self.all_versions if every_version is None else every_version
 
         def add(items):
             for l in items:
@@ -410,7 +423,7 @@ class MainWindow(Adw.ApplicationWindow):
                 state["page"], state["pages"] = nxt, pages
                 add(items)
 
-            net.run_async(self.store.browse_ego, done, text, nxt, sort, self.all_versions)
+            net.run_async(self.store.browse_ego, done, text, nxt, sort, every)
 
         more.connect("clicked", clicked)
         add(first)
@@ -438,6 +451,8 @@ class MainWindow(Adw.ApplicationWindow):
             box.append(Adw.CarouselIndicatorLines(carousel=car))
 
             def advance():
+                if car.get_root() is None:
+                    return False  # Explore was rebuilt without this carousel
                 if not car.get_mapped():
                     return True
                 n = car.get_n_pages()
@@ -454,7 +469,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._search_id += 1
         sid = self._search_id
         if not text:
-            self.explore.set_visible_child_name("home")
+            self.explore.set_visible_child_name("loading" if self._home_loading else "home")
+            if self._home_versions != self.all_versions:  # switched on the search page
+                self._rebuild_explore()
             return
         self.view_stack.set_visible_child_name("explore")
         if text.startswith(("https://", "http://", "git@", f"{links.SCHEME}:")):
@@ -762,7 +779,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             self._confirm(f"Install {l.name} Anyway?",
                           f"It doesn't list GNOME {self.store.shell_version} as supported, so it may not start.",
-                          "Install Anyway", lambda: self._install_catalog(l, l.releases[0], True))
+                          "Install Anyway", lambda: self._install_catalog(l, l.release_for(None), True))
             return
         if l.trust == Trust.UNREVIEWED:
             body = ("Nobody has reviewed this extension yet. It will run inside GNOME Shell with the "
@@ -805,8 +822,9 @@ class MainWindow(Adw.ApplicationWindow):
                 res = installer.install_zip(path, shell_version=sv, expect_uuid=l.uuid)
             finally:
                 path.unlink(missing_ok=True)
-            installer.save_origin(l.uuid, {"source": "ego", "trust": "ego", "version": l.releases[0].version
-                                           if l.releases else ""})
+            rel = l.release_for(sv)
+            installer.save_origin(l.uuid, {"source": "ego", "trust": "ego",
+                                           "version": rel.version if rel else ""})
             return res
 
         net.run_async(work, lambda res, err: self._installed_cb(l.name, res, err))
