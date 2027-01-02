@@ -1,0 +1,50 @@
+name: AppImage test (PR 58)
+# Temporary: builds only the AppImage job from PR 58. Publishes nothing.
+on:
+  push:
+    branches: [claude/test-appimage-pr58]
+permissions:
+  contents: read
+env:
+  APP_ID: org.tunaos.ExtensionsStore
+jobs:
+  appimage:
+    name: Anylinux-AppImage (${{ matrix.arch }})
+    # Each arch builds natively on its own runner (no QEMU).
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    container:
+      image: ghcr.io/pkgforge-dev/archlinux:latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Preparing Container
+        uses: pkgforge-dev/anylinux-setup-action@b2d1ce4216f71162e00ae58fa11ee9aeb723d0d5 # v5
+      - name: Stamp the version
+        env:
+          TAG: v0.1.0-pr58
+        run: |
+          v="${TAG#v}"
+          sed -i "s/version: '0.1.0'/version: '$v'/" meson.build
+          sed -i "s/__version__ = \".*\"/__version__ = \"$v\"/" extstore/__init__.py
+          sed -i "s|<releases>|<releases>\n    <release version=\"$v\" date=\"$(date -u +%F)\"/>|" data/$APP_ID.metainfo.xml
+      - name: Install Dependencies
+        run: sh ./build-aux/appimage/get-dependencies.sh
+      - name: Make AppImage
+        run: sh ./build-aux/appimage/make-appimage.sh
+      - name: Show what was bundled
+        run: |
+          ls -l dist
+          echo "--- gio modules"; find AppDir -path '*gio/modules*' -type f
+          echo "--- env"; cat AppDir/.env
+          echo "--- hooks"; ls AppDir/bin/*.hook
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AppImage-${{ matrix.arch }}
+          path: dist
+          retention-days: 7
