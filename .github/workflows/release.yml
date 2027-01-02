@@ -108,13 +108,18 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
     container:
-      image: ghcr.io/pkgforge-dev/archlinux:latest
+      image: ghcr.io/pkgforge-dev/archlinux:latest@sha256:020f3261324b2c17f00a4c85aebebc555a23c1fcfa6cf31fb24edb1cd4bc7178
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Preparing Container
         uses: pkgforge-dev/anylinux-setup-action@b2d1ce4216f71162e00ae58fa11ee9aeb723d0d5 # v5
+        # The action downloads its tools from a branch by default; pin them.
+        env:
+          QUICK_SHARUN: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/7f618522b626f7b0d0720a14984f1c54ac50758a/useful-tools/quick-sharun.sh
+          DEBLOATED_PACKAGES: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/7f618522b626f7b0d0720a14984f1c54ac50758a/useful-tools/get-debloated-pkgs.sh
+          MAKE_AUR_PACKAGE: https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/7f618522b626f7b0d0720a14984f1c54ac50758a/useful-tools/make-aur-package.sh
       - name: Stamp the version
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -128,7 +133,7 @@ jobs:
       - name: Make AppImage
         run: sh ./build-aux/appimage/make-appimage.sh
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AppImage-${{ matrix.arch }}
           path: dist
@@ -136,6 +141,8 @@ jobs:
   release:
     name: Publish the release
     needs: [version, build, appimage]
+    # The AppImage is an extra: if it fails, the Flatpak still ships.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -144,20 +151,27 @@ jobs:
         with:
           pattern: build-*
           merge-multiple: true
-      - uses: actions/download-artifact@v8
+      # Kept apart so nothing here can overwrite the Flatpak files above.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.appimage.result == 'success'
         with:
           pattern: AppImage-*
+          path: appimage
           merge-multiple: true
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" ./*.tar.gz ./*.flatpak ./*.AppImage ./*.AppImage.zsync --repo "$GITHUB_REPOSITORY" \
+          files=(./*.tar.gz ./*.flatpak)
+          if [ -d appimage ]; then files+=(appimage/*.AppImage appimage/*.AppImage.zsync); fi
+          gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
   flatpark:
     name: Tell FlatPark
     needs: [version, release]
+    # Without this, a failed AppImage job would skip this one too.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     # A FlatPark hiccup should never fail a release. The first run, before the
     # app is listed there, is refused with a 404 and that is expected.
