@@ -399,6 +399,36 @@ class TestCatalogAndStore(Env):
         p.write_text(json.dumps(data))
         return p
 
+    def test_bundled_requires_boolean_true(self):
+        from extstore.model import Trust
+        from extstore.sources import catalog
+
+        for value in ("false", "true", 1):
+            with self.subTest(bundled=value):
+                (listing,) = catalog.parse({
+                    "format": 1,
+                    "extensions": [{
+                        "uuid": "org.example.Extension",
+                        "name": "Extension",
+                        "platform": "tuna",
+                        "bundled": value,
+                    }],
+                }, "https://example.org/index.json").listings
+                self.assertFalse(listing.bundled)
+                self.assertNotEqual(listing.trust, Trust.SYSTEM)
+
+        (listing,) = catalog.parse({
+            "format": 1,
+            "extensions": [{
+                "uuid": "org.example.Extension",
+                "name": "Extension",
+                "platform": "tuna",
+                "bundled": True,
+            }],
+        }, "https://example.org/index.json").listings
+        self.assertTrue(listing.bundled)
+        self.assertEqual(listing.trust, Trust.SYSTEM)
+
     def test_format_bool_is_rejected(self):
         from extstore.sources import catalog
         with self.assertRaises(catalog.CatalogError):
